@@ -15,8 +15,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -25,6 +27,7 @@ public class EvaluationOrchestrator {
 
     private static final Logger log = LoggerFactory.getLogger(EvaluationOrchestrator.class);
     private static final int MAX_REASON_LEN = 980;
+    private static final int MAX_PERSIST_ATTEMPTS = 3;
     private static final TypeReference<List<CaseAssertion>> ASSERTION_LIST_TYPE = new TypeReference<>() {};
 
     private final RuleEvaluatorRegistry registry;
@@ -108,12 +111,7 @@ public class EvaluationOrchestrator {
                 BigDecimal.valueOf(assertions.size()), 4, RoundingMode.HALF_UP);
         EvalScoreConclusion conclusion = allPassed ? EvalScoreConclusion.PASSED : EvalScoreConclusion.FAILED;
 
-        transactionTemplate.executeWithoutResult(status -> {
-            scoreMapper.deleteByResultId(result.getId());
-            for (EvalScoreEntity row : scoreRows) {
-                scoreMapper.insert(row);
-            }
-        });
+        persistScoresSafely(result.getId(), scoreRows);
 
         return new CaseScoreSummary(
                 conclusion,
@@ -123,6 +121,46 @@ public class EvaluationOrchestrator {
                 firstFailedType,
                 firstFailedReason,
                 scoreRows);
+    }
+
+    /**
+     * Avoids MySQL InnoDB gap-lock deadlocks under high virtual-thread concurrency:
+     * never issue a secondary-index range DELETE on non-existent rows; instead perform a
+     * non-locking read first and delete stale rows strictly by primary key, with bounded
+     * retry on transient ConcurrencyFailureException.
+     */
+    private void persistScoresSafely(Long resultId, List<EvalScoreEntity> scoreRows) {
+        for (int attempt = 1; attempt <= MAX_PERSIST_ATTEMPTS; attempt++) {
+            try {
+                List<EvalScoreEntity> existing = scoreMapper.findByResultIdOrdered(resultId);
+                transactionTemplate.executeWithoutResult(status -> {
+                    if (existing != null && !existing.isEmpty()) {
+                        for (EvalScoreEntity stale : existing) {
+                            if (stale.getId() != null) {
+                                scoreMapper.deleteById(stale.getId());
+                            }
+                        }
+                    }
+                    for (EvalScoreEntity row : scoreRows) {
+                        row.setId(null);
+                        scoreMapper.insert(row);
+                    }
+                });
+                return;
+            } catch (ConcurrencyFailureException ex) {
+                if (attempt == MAX_PERSIST_ATTEMPTS) {
+                    throw ex;
+                }
+                log.warn("Transient DB concurrency conflict while persisting eval_score for resultId={} (attempt {}/{}), retrying",
+                        resultId, attempt, MAX_PERSIST_ATTEMPTS);
+                try {
+                    Thread.sleep(10L * attempt + ThreadLocalRandom.current().nextLong(5L, 25L));
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw ex;
+                }
+            }
+        }
     }
 
     private RuleEvalOutcome evaluateSingle(
