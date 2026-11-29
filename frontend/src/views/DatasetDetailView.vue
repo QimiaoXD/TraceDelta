@@ -474,7 +474,6 @@ onBeforeUnmount(() => {
         <h1 class="view-title" :title="datasetMeta?.name || `数据集 #${datasetId}`">
           {{ datasetMeta?.name || `数据集 #${datasetId}` }}
         </h1>
-        <span class="micro-badge mono">#{{ datasetId }}</span>
         <span v-if="activeVersion" class="micro-badge mono">当前 v{{ activeVersion.versionNo }}</span>
       </div>
 

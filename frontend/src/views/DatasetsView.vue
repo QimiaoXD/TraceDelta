@@ -207,8 +207,8 @@ onBeforeUnmount(() => {
             v-model="keyword"
             type="search"
             class="search-box-input"
-            placeholder="按名称、说明或 ID 搜索…"
-            aria-label="按名称、说明或 ID 搜索数据集"
+            placeholder="按名称或说明搜索…"
+            aria-label="按名称或说明搜索数据集"
           />
           <button
             v-if="keyword"
@@ -278,7 +278,6 @@ onBeforeUnmount(() => {
                 <router-link :to="`/datasets/${item.id}`" class="table-row-link" :title="item.name">
                   <span class="table-row-link-text">{{ item.name }}</span>
                 </router-link>
-                <span class="micro-badge mono">#{{ item.id }}</span>
               </div>
               <div v-if="item.description" class="table-subtext" :title="item.description">
                 {{ item.description }}
