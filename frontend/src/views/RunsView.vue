@@ -16,6 +16,8 @@ import { formatDateTime } from '../utils/format'
 import {
   formatCostUsd,
   formatLatency,
+  formatPercent,
+  formatQualityScore,
   runStatusMeta,
   statusTagClass,
 } from '../utils/runFormat'
@@ -55,6 +57,7 @@ const form = reactive({
   rateLimitBurst: 20,
   maxCostUsd: '' as string,
   maxTotalTokens: '' as string,
+  ruleEvalEnabled: true,
 })
 
 const hasActiveRun = computed(() => runs.value.some((r) => isActiveRunStatus(r.status)))
@@ -177,6 +180,7 @@ async function openCreateDialog() {
   form.rateLimitBurst = 20
   form.maxCostUsd = ''
   form.maxTotalTokens = ''
+  form.ruleEvalEnabled = true
   dialogVisible.value = true
 
   try {
@@ -310,6 +314,7 @@ async function handleCreate() {
     rateLimitBurst: form.rateLimitBurst,
     maxCostUsd: parsedMaxCost,
     maxTotalTokens: parsedMaxTokens,
+    ruleEvalEnabled: form.ruleEvalEnabled,
   }
 
   submitting.value = true
@@ -483,6 +488,7 @@ onBeforeUnmount(() => {
             <th>任务与快照</th>
             <th>状态</th>
             <th class="col-num">进度</th>
+            <th class="col-num">通过率 / 质量分</th>
             <th class="col-num">延迟（均 / P95）</th>
             <th class="col-num">Tokens / 估算费用</th>
             <th>创建时间</th>
@@ -528,6 +534,18 @@ onBeforeUnmount(() => {
               <div class="cell-sub">
                 成功 {{ run.succeededCases }} · 失败 {{ run.failedCases }}<template v-if="run.skippedCases > 0"> · 跳过 {{ run.skippedCases }}</template>
               </div>
+            </td>
+            <td class="col-num mono">
+              <template v-if="run.scoredCases > 0">
+                <div>{{ formatPercent(run.passRate) }}</div>
+                <div class="cell-sub">
+                  质量分 {{ formatQualityScore(run.avgQualityScore) }} · {{ run.passedCases }}/{{ run.scoredCases }}
+                </div>
+              </template>
+              <template v-else>
+                <div class="cell-muted">未评分</div>
+                <div class="cell-sub">{{ run.ruleEvalEnabled ? '无断言或未完成' : '已关闭规则评分' }}</div>
+              </template>
             </td>
             <td class="col-num mono">
               <div>{{ formatLatency(run.avgLatencyMs) }}</div>
@@ -713,6 +731,15 @@ onBeforeUnmount(() => {
           </el-form-item>
         </template>
 
+        <el-form-item label="自动规则评分">
+          <div class="switch-row">
+            <el-switch v-model="form.ruleEvalEnabled" />
+            <span class="switch-label">
+              {{ form.ruleEvalEnabled ? '开启：按用例冻结断言自动评分（AND 通过口径 + 均值质量分）' : '关闭：仅记录目标输出与耗时，所有用例标记为未评分' }}
+            </span>
+          </div>
+        </el-form-item>
+
         <div class="advanced-toggle">
           <button
             type="button"
@@ -839,6 +866,17 @@ onBeforeUnmount(() => {
 
 .advanced-toggle {
   margin-bottom: 10px;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.switch-label {
+  font-size: 12.5px;
+  color: var(--td-text-secondary);
 }
 
 .advanced-box {

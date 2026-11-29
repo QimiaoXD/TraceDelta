@@ -26,11 +26,13 @@ const navItems: NavItem[] = [
   { label: '模型渠道', to: '/providers', icon: 'cpu' },
   { label: '外部接口', to: '/http-targets', icon: 'globe' },
   { label: '评测任务', to: '/runs', icon: 'activity' },
+  { label: '回归对比', to: '/diffs', icon: 'git-compare' },
 ]
 
 const activePath = computed(() => {
   if (route.path.startsWith('/providers')) return '/providers'
   if (route.path.startsWith('/http-targets')) return '/http-targets'
+  if (route.path.startsWith('/diffs')) return '/diffs'
   if (route.path.startsWith('/runs') || route.path.startsWith('/traces')) return '/runs'
   return '/datasets'
 })
@@ -63,6 +65,16 @@ const nestedCrumb = computed(() => {
       parentTo: '/runs',
       current: `Trace ${tid.slice(0, 12)}…`,
       currentIsMono: true,
+    }
+  }
+  if (route.name === 'diff-detail') {
+    const id = Number(route.params.id)
+    const name = consoleData.getCachedDiffName(id)
+    return {
+      parentLabel: '回归对比',
+      parentTo: '/diffs',
+      current: name || `#${route.params.id}`,
+      currentIsMono: !name,
     }
   }
   return null

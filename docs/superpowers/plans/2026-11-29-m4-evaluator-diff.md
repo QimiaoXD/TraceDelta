@@ -507,13 +507,13 @@ git push origin feat/m4-evaluator-diff
   - Scoring details UI in `RunsView` & `RunDetailView` (including Case Inspector「评分明细」tab)
   - Full `DiffsView` & `DiffDetailView` adhering strictly to `DESIGN.md` Monochrome Precision Console (Light/Dark/System, WCAG AA, `tabular-nums`, keyboard accessible, no fake M5 controls)
 
-- [ ] **Step 1: Add TypeScript API clients, formatters, and store helpers**
+- [x] **Step 1: Add TypeScript API clients, formatters, and store helpers**
   - Update `frontend/src/api/run.ts` with `ruleEvalEnabled`, `scoredCases`, `passedCases`, `scoreFailedCases`, `unscoredCases`, `passRate`, `avgQualityScore`, `qualityScore`, `assertionTotal`, `assertionPassed`, `listResultScoresApi`, `getRunScoreBreakdownApi`.
   - Create `frontend/src/api/diff.ts` with full TypeScript types for `DiffReportSummary`, `DiffReportDetail`, `DiffCaseItem`, `DiagnosticClue`, `CreateDiffPayload` and CRUD functions.
   - Extend `frontend/src/utils/runFormat.ts` with score conclusion badge helpers, percentage/delta formatters, and 5D dimension display metadata.
   - Extend `frontend/src/stores/consoleData.ts` with `diffs` list cache and `getCachedDiffName(id)`.
 
-- [ ] **Step 2: Enhance `RunsView.vue` and `RunDetailView.vue` with rule scoring**
+- [x] **Step 2: Enhance `RunsView.vue` and `RunDetailView.vue` with rule scoring**
   - `RunsView.vue`: add `ruleEvalEnabled` checkbox/switch (default `true`) in Create Run modal; show real pass rate + avg quality score in runs table (`— / 未评分` when `scoredCases === 0`).
   - `RunDetailView.vue`:
     - Add scoring KPI cards (通过率、平均质量分) and collapsible/compact per-evaluator breakdown bar (`GET /api/runs/:id/score-breakdown`).
@@ -521,7 +521,7 @@ git push origin feat/m4-evaluator-diff
     - Add `scoreConclusion` filter selector and 评分结论 + 质量分 columns in results table.
     - Add「评分明细」tab inside Case Inspector drawer (alongside Trace 瀑布图 & 尝试时间线), showing every `EvalScore` item (`evaluatorType`, `passed`, `score`, `reason`, expandable `detailJson`).
 
-- [ ] **Step 3: Build `DiffsView.vue`, `DiffDetailView.vue`, and wire routes/navigation**
+- [x] **Step 3: Build `DiffsView.vue`, `DiffDetailView.vue`, and wire routes/navigation**
   - `DiffsView.vue`:
     - Compact table of persisted diff reports with 5D regression count pills, overall pass-rate/quality deltas, fairness badge (`含 N 条非公平`), view & delete (confirm) actions.
     - Create Diff modal (supports `?baseRunId=` query prefill): Base & Candidate terminal run selectors (showing dataset version, model/target, pass rate; prevents same-run selection) + collapsible「五维阈值配置」.
@@ -534,11 +534,11 @@ git push origin feat/m4-evaluator-diff
     - Case Diff Inspector Drawer: Base vs Candidate metrics comparison, structured deterministic Span diagnostic clues (`HIGH` / `MEDIUM` / `INFO`), and one-click buttons「查看基准 Trace」(`/traces/:baseTraceId`) &「查看候选 Trace」(`/traces/:candidateTraceId`).
   - Update `frontend/src/router/index.ts` and `frontend/src/layouts/MainLayout.vue`.
 
-- [ ] **Step 4: Sync `DESIGN.md`, `PRODUCT.md`, and `AGENTS.md`**
+- [x] **Step 4: Sync `DESIGN.md`, `PRODUCT.md`, and `AGENTS.md`**
   - Update `DESIGN.md` & `PRODUCT.md` to document M1 + M2 + M3 + M4 implemented scope (keeping M5 Quality Gate / L2 Rescore / RAG / LLM Judge clearly marked as upcoming).
   - Update `AGENTS.md` milestone status upon completion.
 
-- [ ] **Step 5: Verify frontend build + full backend test suite**
+- [x] **Step 5: Verify frontend build + full backend test suite**
 
 Run:
 ```bash
@@ -547,7 +547,7 @@ JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH=
 ```
 Expected: `vue-tsc --noEmit && vite build` succeeds with 0 TypeScript/Vite errors; `mvn test` passes 100%.
 
-- [ ] **Step 6: Commit and push**
+- [x] **Step 6: Commit and push**
 
 ```bash
 git add frontend/ DESIGN.md PRODUCT.md AGENTS.md docs/superpowers/plans/2026-11-29-m4-evaluator-diff.md

@@ -1,5 +1,11 @@
 import type { IconName } from '../components/TdIcon.vue'
-import type { EvalAttemptStatus, EvalResultStatus, EvalRunStatus } from '../api/run'
+import type {
+  EvalAttemptStatus,
+  EvalResultStatus,
+  EvalRunStatus,
+  EvalScoreConclusion,
+} from '../api/run'
+import type { RegressionDimension } from '../api/diff'
 
 export interface StatusMeta {
   label: string
@@ -39,6 +45,17 @@ export function resultStatusMeta(status: EvalResultStatus): StatusMeta {
   }
 }
 
+export function scoreConclusionMeta(conclusion?: EvalScoreConclusion | string | null): StatusMeta {
+  switch (conclusion) {
+    case 'PASSED':
+      return { label: '通过', tone: 'success', icon: 'check-circle' }
+    case 'FAILED':
+      return { label: '不通过', tone: 'danger', icon: 'alert-circle' }
+    default:
+      return { label: '未评分', tone: 'neutral', icon: 'info' }
+  }
+}
+
 export function attemptStatusMeta(status: EvalAttemptStatus): StatusMeta {
   switch (status) {
     case 'RUNNING':
@@ -54,6 +71,23 @@ export function attemptStatusMeta(status: EvalAttemptStatus): StatusMeta {
   }
 }
 
+export function dimensionLabel(dim: RegressionDimension | string): string {
+  switch (dim) {
+    case 'FUNCTIONAL':
+      return '功能退化'
+    case 'QUALITY':
+      return '质量退化'
+    case 'PERFORMANCE':
+      return '性能退化'
+    case 'COST':
+      return '成本退化'
+    case 'RELIABILITY':
+      return '可靠性退化'
+    default:
+      return dim
+  }
+}
+
 export function statusTagClass(tone: StatusMeta['tone']): string {
   if (tone === 'success') return 'status-tag status-tag--success'
   if (tone === 'warning') return 'status-tag status-tag--warning'
@@ -64,6 +98,43 @@ export function statusTagClass(tone: StatusMeta['tone']): string {
 export function formatLatency(ms?: number | null): string {
   if (ms === null || ms === undefined) return '—'
   return `${ms} ms`
+}
+
+export function formatPercent(rate?: number | null): string {
+  if (rate === null || rate === undefined) return '—'
+  const num = Number(rate)
+  if (Number.isNaN(num)) return '—'
+  return `${(num * 100).toFixed(1)}%`
+}
+
+export function formatPercentDelta(delta?: number | null): string {
+  if (delta === null || delta === undefined) return '—'
+  const num = Number(delta)
+  if (Number.isNaN(num)) return '—'
+  const sign = num > 0 ? '+' : ''
+  return `${sign}${(num * 100).toFixed(1)} pp`
+}
+
+export function formatQualityScore(score?: number | null): string {
+  if (score === null || score === undefined) return '—'
+  const num = Number(score)
+  if (Number.isNaN(num)) return '—'
+  return num.toFixed(2)
+}
+
+export function formatScoreDelta(delta?: number | null): string {
+  if (delta === null || delta === undefined) return '—'
+  const num = Number(delta)
+  if (Number.isNaN(num)) return '—'
+  const sign = num > 0 ? '+' : ''
+  return `${sign}${num.toFixed(2)}`
+}
+
+export function formatRatio(ratio?: number | null): string {
+  if (ratio === null || ratio === undefined) return '—'
+  const num = Number(ratio)
+  if (Number.isNaN(num)) return '—'
+  return `${num.toFixed(2)}x`
 }
 
 export function formatCostUsd(cost?: number | null): string {

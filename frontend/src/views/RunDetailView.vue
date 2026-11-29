@@ -6,13 +6,18 @@ import {
   cancelRunApi,
   deleteRunApi,
   getRunDetailApi,
+  getRunScoreBreakdownApi,
   isActiveRunStatus,
   listResultAttemptsApi,
+  listResultScoresApi,
   listRunResultsApi,
   type EvalAttemptItem,
   type EvalResultItem,
   type EvalResultStatus,
   type EvalRunDetail,
+  type EvalScoreConclusion,
+  type EvalScoreItem,
+  type EvaluatorBreakdownItem,
 } from '../api/run'
 import { useConsoleDataStore } from '../stores/consoleData'
 import { getResultTraceApi, type TraceDetail } from '../api/trace'
@@ -24,8 +29,11 @@ import {
   formatBudgetReason,
   formatCostUsd,
   formatLatency,
+  formatPercent,
+  formatQualityScore,
   resultStatusMeta,
   runStatusMeta,
+  scoreConclusionMeta,
   statusTagClass,
 } from '../utils/runFormat'
 
@@ -37,6 +45,7 @@ const runId = computed(() => Number(route.params.id))
 
 const run = ref<EvalRunDetail | null>(null)
 const results = ref<EvalResultItem[]>([])
+const breakdown = ref<EvaluatorBreakdownItem[]>([])
 const loading = ref(false)
 const loadError = ref('')
 const cancelling = ref(false)
@@ -45,11 +54,15 @@ const showSnapshot = ref(false)
 const liveAnnouncement = ref('')
 
 const resultFilter = ref<'ALL' | EvalResultStatus>('ALL')
+const scoreFilter = ref<'ALL' | EvalScoreConclusion>('ALL')
 const keyword = ref('')
 
 const drawerVisible = ref(false)
-const drawerTab = ref<'trace' | 'attempts'>('trace')
+const drawerTab = ref<'scores' | 'trace' | 'attempts'>('trace')
 const selectedResult = ref<EvalResultItem | null>(null)
+const scores = ref<EvalScoreItem[]>([])
+const scoresLoading = ref(false)
+const scoresError = ref('')
 const attempts = ref<EvalAttemptItem[]>([])
 const attemptsLoading = ref(false)
 const attemptsError = ref('')
@@ -72,6 +85,9 @@ const filteredResults = computed(() => {
     if (resultFilter.value !== 'ALL' && item.status !== resultFilter.value) {
       return false
     }
+    if (scoreFilter.value !== 'ALL' && item.scoreConclusion !== scoreFilter.value) {
+      return false
+    }
     if (!q) return true
     return (
       item.caseKey.toLowerCase().includes(q) ||
@@ -80,6 +96,13 @@ const filteredResults = computed(() => {
     )
   })
 })
+
+const scoreFilterOptions: { key: 'ALL' | EvalScoreConclusion; label: string }[] = [
+  { key: 'ALL', label: '全部评分' },
+  { key: 'PASSED', label: '通过' },
+  { key: 'FAILED', label: '不通过' },
+  { key: 'UNSCORED', label: '未评分' },
+]
 
 const resultFilterOptions: { key: 'ALL' | EvalResultStatus; label: string }[] = [
   { key: 'ALL', label: '全部' },
@@ -114,12 +137,14 @@ async function fetchAll(silent = false) {
     loadError.value = ''
   }
   try {
-    const [detail, resultList] = await Promise.all([
+    const [detail, resultList, breakdownList] = await Promise.all([
       getRunDetailApi(runId.value),
       listRunResultsApi(runId.value),
+      getRunScoreBreakdownApi(runId.value),
     ])
     run.value = detail
     results.value = resultList
+    breakdown.value = breakdownList
     store.rememberRunName(detail.id, detail.name)
     syncPolling()
   } catch (err) {
@@ -190,10 +215,13 @@ async function handleDelete() {
   }
 }
 
-async function openInspector(item: EvalResultItem, initialTab: 'trace' | 'attempts' = 'trace') {
+async function openInspector(item: EvalResultItem, initialTab: 'scores' | 'trace' | 'attempts' = 'scores') {
   selectedResult.value = item
   drawerTab.value = initialTab
   drawerVisible.value = true
+  scores.value = []
+  scoresError.value = ''
+  scoresLoading.value = true
   attempts.value = []
   attemptsError.value = ''
   attemptsLoading.value = true
@@ -202,6 +230,16 @@ async function openInspector(item: EvalResultItem, initialTab: 'trace' | 'attemp
   traceLoading.value = true
 
   await Promise.all([
+    listResultScoresApi(runId.value, item.id)
+      .then((res) => {
+        scores.value = res
+      })
+      .catch((err) => {
+        scoresError.value = err instanceof Error ? err.message : '加载评分明细失败'
+      })
+      .finally(() => {
+        scoresLoading.value = false
+      }),
     listResultAttemptsApi(runId.value, item.id)
       .then((res) => {
         attempts.value = res
@@ -223,6 +261,11 @@ async function openInspector(item: EvalResultItem, initialTab: 'trace' | 'attemp
         traceLoading.value = false
       }),
   ])
+}
+
+function goCompareFromRun() {
+  if (!run.value) return
+  router.push({ path: '/diffs', query: { baseRunId: String(run.value.id) } })
 }
 
 async function copyCaseHash(hash: string) {
@@ -274,6 +317,15 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="view-actions">
+          <button
+            v-if="!isActive"
+            type="button"
+            class="btn btn--primary"
+            @click="goCompareFromRun"
+          >
+            <TdIcon name="git-compare" :size="14" />
+            <span>发起回归对比</span>
+          </button>
           <button
             v-if="isActive"
             type="button"
@@ -368,16 +420,26 @@ onBeforeUnmount(() => {
 
         <div class="metrics-grid">
           <div class="metric-item">
-            <span class="metric-label">执行成功</span>
-            <strong class="metric-value mono">{{ run.succeededCases }}</strong>
+            <span class="metric-label">评分通过率（AND）</span>
+            <strong class="metric-value mono">
+              {{ run.scoredCases > 0 ? formatPercent(run.passRate) : '未评分' }}
+              <span v-if="run.scoredCases > 0" class="metric-sub">
+                ({{ run.passedCases }}/{{ run.scoredCases }})
+              </span>
+            </strong>
           </div>
           <div class="metric-item">
-            <span class="metric-label">执行失败</span>
-            <strong class="metric-value mono">{{ run.failedCases }}</strong>
+            <span class="metric-label">平均质量分</span>
+            <strong class="metric-value mono">
+              {{ run.scoredCases > 0 ? formatQualityScore(run.avgQualityScore) : '—' }}
+            </strong>
           </div>
           <div class="metric-item">
-            <span class="metric-label">已跳过</span>
-            <strong class="metric-value mono">{{ run.skippedCases }}</strong>
+            <span class="metric-label">执行成功 / 失败</span>
+            <strong class="metric-value mono">
+              {{ run.succeededCases }} / {{ run.failedCases }}
+              <span v-if="run.skippedCases > 0" class="metric-sub">(跳 {{ run.skippedCases }})</span>
+            </strong>
           </div>
           <div class="metric-item">
             <span class="metric-label">平均 / P95 延迟</span>
@@ -395,6 +457,32 @@ onBeforeUnmount(() => {
           <div class="metric-item">
             <span class="metric-label">估算费用</span>
             <strong class="metric-value mono">{{ formatCostUsd(run.totalCostUsd) }}</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Per-Evaluator Score Breakdown (distinguishes format vs content failures) -->
+      <section v-if="breakdown.length > 0" class="panel-card">
+        <div class="breakdown-head">
+          <h2 class="section-sub-title">各断言类型通过率分布</h2>
+          <span class="cell-muted mono">共 {{ breakdown.length }} 类规则评分器</span>
+        </div>
+        <div class="breakdown-grid">
+          <div v-for="b in breakdown" :key="b.evaluatorType" class="breakdown-item">
+            <div class="breakdown-top">
+              <span class="micro-badge mono">{{ b.evaluatorType }}</span>
+              <span class="mono breakdown-rate">{{ formatPercent(b.passRate) }}</span>
+            </div>
+            <div class="breakdown-bar-track">
+              <div
+                class="breakdown-bar-fill"
+                :style="{ width: `${Math.round((Number(b.passRate || 0)) * 100)}%` }"
+              />
+            </div>
+            <div class="breakdown-meta mono">
+              <span>通过 {{ b.passedCount }} / {{ b.totalCount }}</span>
+              <span>均分 {{ formatQualityScore(b.avgScore) }}</span>
+            </div>
           </div>
         </div>
       </section>
@@ -449,6 +537,20 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
+          <div class="seg-control seg-control--sm" role="group" aria-label="按评分结论筛选">
+            <button
+              v-for="opt in scoreFilterOptions"
+              :key="opt.key"
+              type="button"
+              class="seg-btn"
+              :class="{ 'is-active': scoreFilter === opt.key }"
+              :aria-pressed="scoreFilter === opt.key"
+              @click="scoreFilter = opt.key"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+
           <div class="search-box">
             <TdIcon name="search" :size="14" class="search-box-icon" />
             <input
@@ -480,6 +582,7 @@ onBeforeUnmount(() => {
             <tr>
               <th>case_key</th>
               <th>执行状态</th>
+              <th>评分 / 质量分</th>
               <th class="col-num">尝试次数</th>
               <th class="col-num">延迟</th>
               <th class="col-num">Tokens / 费用</th>
@@ -498,6 +601,15 @@ onBeforeUnmount(() => {
                   <TdIcon :name="resultStatusMeta(item.status).icon" :size="12" />
                   <span>{{ resultStatusMeta(item.status).label }}</span>
                 </span>
+              </td>
+              <td>
+                <span :class="statusTagClass(scoreConclusionMeta(item.scoreConclusion).tone)">
+                  <TdIcon :name="scoreConclusionMeta(item.scoreConclusion).icon" :size="12" />
+                  <span>{{ scoreConclusionMeta(item.scoreConclusion).label }}</span>
+                </span>
+                <div v-if="item.assertionTotal > 0" class="cell-sub mono">
+                  {{ formatQualityScore(item.qualityScore) }} · {{ item.assertionPassed }}/{{ item.assertionTotal }}
+                </div>
               </td>
               <td class="col-num mono">
                 <span>{{ item.attemptCount }}</span>
@@ -522,9 +634,13 @@ onBeforeUnmount(() => {
                 <span v-else class="cell-muted">—</span>
               </td>
               <td class="col-actions">
-                <button type="button" class="btn btn--secondary btn--sm" @click="openInspector(item, 'trace')">
+                <button
+                  type="button"
+                  class="btn btn--secondary btn--sm"
+                  @click="openInspector(item, item.assertionTotal > 0 ? 'scores' : 'trace')"
+                >
                   <TdIcon name="layers" :size="12" />
-                  <span>链路 / 详情</span>
+                  <span>评分 / 链路</span>
                 </button>
               </td>
             </tr>
@@ -544,7 +660,15 @@ onBeforeUnmount(() => {
               <TdIcon :name="resultStatusMeta(selectedResult.status).icon" :size="12" />
               <span>{{ resultStatusMeta(selectedResult.status).label }}</span>
             </span>
-            <span class="micro-badge mono">评分：{{ selectedResult.scoreConclusion }}</span>
+            <span :class="statusTagClass(scoreConclusionMeta(selectedResult.scoreConclusion).tone)">
+              <TdIcon :name="scoreConclusionMeta(selectedResult.scoreConclusion).icon" :size="12" />
+              <span>
+                {{ scoreConclusionMeta(selectedResult.scoreConclusion).label }}
+                <template v-if="selectedResult.assertionTotal > 0">
+                  · {{ formatQualityScore(selectedResult.qualityScore) }} ({{ selectedResult.assertionPassed }}/{{ selectedResult.assertionTotal }})
+                </template>
+              </span>
+            </span>
             <button
               type="button"
               class="code-pill code-pill--copy"
@@ -585,6 +709,16 @@ onBeforeUnmount(() => {
               type="button"
               role="tab"
               class="seg-btn"
+              :class="{ 'is-active': drawerTab === 'scores' }"
+              :aria-selected="drawerTab === 'scores'"
+              @click="drawerTab = 'scores'"
+            >
+              评分明细（{{ scores.length }}）
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="seg-btn"
               :class="{ 'is-active': drawerTab === 'trace' }"
               :aria-selected="drawerTab === 'trace'"
               @click="drawerTab = 'trace'"
@@ -603,7 +737,31 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <section v-if="drawerTab === 'trace'" class="drawer-section">
+          <section v-if="drawerTab === 'scores'" class="drawer-section">
+            <h3>规则评分明细（AND 通过口径）</h3>
+            <p v-if="scoresLoading" class="cell-muted">正在加载评分记录…</p>
+            <div v-else-if="scoresError" class="error-banner" role="alert">{{ scoresError }}</div>
+            <p v-else-if="scores.length === 0" class="cell-muted">
+              无评分记录（任务关闭了规则评分、用例未配置断言或尚未执行成功）。
+            </p>
+            <div v-else class="attempt-list">
+              <div v-for="sc in scores" :key="sc.id" class="attempt-card">
+                <div class="attempt-head">
+                  <span class="mono attempt-no">#{{ sc.assertionIndex }}</span>
+                  <span class="micro-badge mono">{{ sc.evaluatorType }}</span>
+                  <span :class="statusTagClass(sc.passed ? 'success' : 'danger')">
+                    <TdIcon :name="sc.passed ? 'check-circle' : 'alert-circle'" :size="11" />
+                    <span>{{ sc.passed ? '通过' : '不通过' }}</span>
+                  </span>
+                  <span class="mono attempt-latency">分值 {{ formatQualityScore(sc.score) }}</span>
+                </div>
+                <p v-if="sc.reason" class="score-reason">{{ sc.reason }}</p>
+                <pre v-if="sc.detailJson && sc.detailJson !== '{}'" class="code-block mono score-detail">{{ prettyJson(sc.detailJson) }}</pre>
+              </div>
+            </div>
+          </section>
+
+          <section v-else-if="drawerTab === 'trace'" class="drawer-section">
             <p v-if="traceLoading" class="cell-muted">正在加载 OTel Trace 链路…</p>
             <div v-else-if="traceError" class="error-banner" role="alert">{{ traceError }}</div>
             <TraceWaterfall v-else-if="traceDetail" :trace="traceDetail" :compact="true" />
@@ -900,5 +1058,81 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: var(--td-danger-text);
   word-break: break-word;
+}
+
+.breakdown-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.section-sub-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--td-text-primary);
+}
+
+.breakdown-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.breakdown-item {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--td-border);
+  background-color: var(--td-bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.breakdown-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.breakdown-rate {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--td-text-primary);
+}
+
+.breakdown-bar-track {
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background-color: var(--td-border);
+  overflow: hidden;
+}
+
+.breakdown-bar-fill {
+  height: 100%;
+  background-color: var(--td-primary-bg);
+}
+
+.breakdown-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--td-text-secondary);
+}
+
+.score-reason {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--td-text-primary);
+  word-break: break-word;
+}
+
+.score-detail {
+  max-height: 140px;
+  font-size: 11.5px;
 }
 </style>
