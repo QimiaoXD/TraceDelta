@@ -19,6 +19,9 @@ public class EvalResultEntity {
     private String traceId;
     private String status;
     private String scoreConclusion;
+    private BigDecimal qualityScore;
+    private Integer assertionTotal;
+    private Integer assertionPassed;
     private Integer attemptCount;
     private Boolean hasInterruptedUnknown;
     private String outputText;
@@ -53,6 +56,12 @@ public class EvalResultEntity {
     public void setStatus(String status) { this.status = status; }
     public String getScoreConclusion() { return scoreConclusion; }
     public void setScoreConclusion(String scoreConclusion) { this.scoreConclusion = scoreConclusion; }
+    public BigDecimal getQualityScore() { return qualityScore; }
+    public void setQualityScore(BigDecimal qualityScore) { this.qualityScore = qualityScore; }
+    public Integer getAssertionTotal() { return assertionTotal; }
+    public void setAssertionTotal(Integer assertionTotal) { this.assertionTotal = assertionTotal; }
+    public Integer getAssertionPassed() { return assertionPassed; }
+    public void setAssertionPassed(Integer assertionPassed) { this.assertionPassed = assertionPassed; }
     public Integer getAttemptCount() { return attemptCount; }
     public void setAttemptCount(Integer attemptCount) { this.attemptCount = attemptCount; }
     public Boolean getHasInterruptedUnknown() { return hasInterruptedUnknown; }
