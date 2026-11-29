@@ -1,6 +1,8 @@
 package io.tracedelta.runner;
 
 import io.tracedelta.common.ApiResponse;
+import io.tracedelta.evaluator.EvalScoreView;
+import io.tracedelta.evaluator.EvaluatorBreakdownView;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -42,8 +44,9 @@ public class EvalRunController {
     public ApiResponse<List<EvalResultView>> listResults(
             @PathVariable Long id,
             @RequestParam(required = false) EvalResultStatus status,
+            @RequestParam(required = false) EvalScoreConclusion scoreConclusion,
             @RequestParam(required = false) String q) {
-        return ApiResponse.ok(evalRunService.listResults(id, status, q));
+        return ApiResponse.ok(evalRunService.listResults(id, status, scoreConclusion, q));
     }
 
     @GetMapping("/{id}/results/{resultId}/attempts")
@@ -51,6 +54,18 @@ public class EvalRunController {
             @PathVariable Long id,
             @PathVariable Long resultId) {
         return ApiResponse.ok(evalRunService.listAttempts(id, resultId));
+    }
+
+    @GetMapping("/{id}/results/{resultId}/scores")
+    public ApiResponse<List<EvalScoreView>> listScores(
+            @PathVariable Long id,
+            @PathVariable Long resultId) {
+        return ApiResponse.ok(evalRunService.listScores(id, resultId));
+    }
+
+    @GetMapping("/{id}/score-breakdown")
+    public ApiResponse<List<EvaluatorBreakdownView>> scoreBreakdown(@PathVariable Long id) {
+        return ApiResponse.ok(evalRunService.getScoreBreakdown(id));
     }
 
     @PostMapping("/{id}/cancel")

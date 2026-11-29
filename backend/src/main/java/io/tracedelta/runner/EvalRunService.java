@@ -11,6 +11,10 @@ import io.tracedelta.dataset.DatasetEntity;
 import io.tracedelta.dataset.DatasetMapper;
 import io.tracedelta.dataset.DatasetVersionEntity;
 import io.tracedelta.dataset.DatasetVersionMapper;
+import io.tracedelta.evaluator.EvalScoreMapper;
+import io.tracedelta.evaluator.EvalScoreView;
+import io.tracedelta.evaluator.EvaluationConfigSnapshot;
+import io.tracedelta.evaluator.EvaluatorBreakdownView;
 import io.tracedelta.provider.ProviderConfigEntity;
 import io.tracedelta.provider.ProviderService;
 import io.tracedelta.provider.ProviderType;
@@ -36,6 +40,7 @@ public class EvalRunService {
     private final EvalResultMapper resultMapper;
     private final EvalAttemptMapper attemptMapper;
     private final TraceSpanMapper traceSpanMapper;
+    private final EvalScoreMapper evalScoreMapper;
     private final DatasetMapper datasetMapper;
     private final DatasetVersionMapper versionMapper;
     private final DatasetCaseMapper caseMapper;
@@ -52,6 +57,7 @@ public class EvalRunService {
             EvalResultMapper resultMapper,
             EvalAttemptMapper attemptMapper,
             TraceSpanMapper traceSpanMapper,
+            EvalScoreMapper evalScoreMapper,
             DatasetMapper datasetMapper,
             DatasetVersionMapper versionMapper,
             DatasetCaseMapper caseMapper,
@@ -66,6 +72,7 @@ public class EvalRunService {
         this.resultMapper = resultMapper;
         this.attemptMapper = attemptMapper;
         this.traceSpanMapper = traceSpanMapper;
+        this.evalScoreMapper = evalScoreMapper;
         this.datasetMapper = datasetMapper;
         this.versionMapper = versionMapper;
         this.caseMapper = caseMapper;
@@ -182,6 +189,8 @@ public class EvalRunService {
                 ? dataset.getName() + " v" + version.getVersionNo() + " · " + (targetType == TargetType.HTTP ? targetDisplayName : modelDisplay)
                 : request.name().trim();
 
+        boolean ruleEvalEnabled = request.ruleEvalEnabled() == null || Boolean.TRUE.equals(request.ruleEvalEnabled());
+        String evaluatorConfigSnapshotJson = writeJson(new EvaluationConfigSnapshot(ruleEvalEnabled));
         String targetSnapshotJson = writeJson(targetSnapshot);
         final Long finalProviderId = providerId;
         final Long finalHttpTargetId = httpTargetId;
@@ -228,6 +237,12 @@ public class EvalRunService {
             run.setCancelRequested(false);
             run.setTraceIncomplete(false);
             run.setTraceDroppedCount(0);
+            run.setRuleEvalEnabled(ruleEvalEnabled);
+            run.setEvaluatorConfigSnapshotJson(evaluatorConfigSnapshotJson);
+            run.setScoredCases(0);
+            run.setPassedCases(0);
+            run.setScoreFailedCases(0);
+            run.setUnscoredCases(0);
             run.setCreatedAt(now);
             run.setUpdatedAt(now);
             runMapper.insert(run);
@@ -238,7 +253,9 @@ public class EvalRunService {
                         c.getCaseHash(),
                         c.getInputJson(),
                         c.getMessagesJson(),
-                        c.getReferenceAnswer());
+                        c.getReferenceAnswer(),
+                        c.getAssertionsJson(),
+                        c.getExpectedDocIdsJson());
                 EvalResultEntity result = new EvalResultEntity();
                 result.setRunId(run.getId());
                 result.setDatasetCaseId(c.getId());
@@ -248,6 +265,8 @@ public class EvalRunService {
                 result.setTraceId(TraceIdGenerator.newTraceId());
                 result.setStatus(EvalResultStatus.PENDING.name());
                 result.setScoreConclusion(EvalScoreConclusion.UNSCORED.name());
+                result.setAssertionTotal(0);
+                result.setAssertionPassed(0);
                 result.setAttemptCount(0);
                 result.setHasInterruptedUnknown(false);
                 result.setInputTokens(0);
@@ -281,6 +300,14 @@ public class EvalRunService {
     }
 
     public List<EvalResultView> listResults(Long runId, EvalResultStatus statusFilter, String queryText) {
+        return listResults(runId, statusFilter, null, queryText);
+    }
+
+    public List<EvalResultView> listResults(
+            Long runId,
+            EvalResultStatus statusFilter,
+            EvalScoreConclusion scoreFilter,
+            String queryText) {
         getRunOrThrow(runId);
         LambdaQueryWrapper<EvalResultEntity> wrapper = new LambdaQueryWrapper<EvalResultEntity>()
                 .eq(EvalResultEntity::getRunId, runId)
@@ -288,11 +315,32 @@ public class EvalRunService {
         if (statusFilter != null) {
             wrapper.eq(EvalResultEntity::getStatus, statusFilter.name());
         }
+        if (scoreFilter != null) {
+            wrapper.eq(EvalResultEntity::getScoreConclusion, scoreFilter.name());
+        }
         if (!isBlank(queryText)) {
             wrapper.like(EvalResultEntity::getCaseKey, queryText.trim());
         }
         return resultMapper.selectList(wrapper).stream()
                 .map(EvalResultView::fromEntity)
+                .toList();
+    }
+
+    public List<EvalScoreView> listScores(Long runId, Long resultId) {
+        getRunOrThrow(runId);
+        EvalResultEntity result = resultMapper.selectById(resultId);
+        if (result == null || !runId.equals(result.getRunId())) {
+            throw new BizException(ErrorCode.NOT_FOUND, "评测用例结果不存在: " + resultId);
+        }
+        return evalScoreMapper.findByResultIdOrdered(resultId).stream()
+                .map(EvalScoreView::fromEntity)
+                .toList();
+    }
+
+    public List<EvaluatorBreakdownView> getScoreBreakdown(Long runId) {
+        getRunOrThrow(runId);
+        return evalScoreMapper.aggregateByEvaluatorType(runId).stream()
+                .map(EvaluatorBreakdownView::fromRow)
                 .toList();
     }
 
@@ -332,6 +380,7 @@ public class EvalRunService {
                         "运行中的评测任务无法直接删除，请先取消并等待其进入终态: " + current.name());
             }
             traceSpanMapper.deleteByRunId(runId);
+            evalScoreMapper.deleteByRunId(runId);
             attemptMapper.delete(new LambdaQueryWrapper<EvalAttemptEntity>()
                     .eq(EvalAttemptEntity::getRunId, runId));
             resultMapper.delete(new LambdaQueryWrapper<EvalResultEntity>()

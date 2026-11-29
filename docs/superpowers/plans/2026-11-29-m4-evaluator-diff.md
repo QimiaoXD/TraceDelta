@@ -294,7 +294,7 @@ git push origin feat/m4-evaluator-diff
     - `GET /api/runs/{id}/results/{resultId}/scores` → `ApiResponse<List<EvalScoreView>>`
     - `GET /api/runs/{id}/score-breakdown` → `ApiResponse<List<EvaluatorBreakdownView>>`
 
-- [ ] **Step 1: Write failing integration test `EvalScoringIntegrationTest.java`**
+- [x] **Step 1: Write failing integration test `EvalScoringIntegrationTest.java`**
 
 Test cases to pin (SpringBootTest + MockMvc + H2 + deterministic Mock providers):
 1. Multi-assertion case on `mock-good` vs `mock-sloppy`:
@@ -310,12 +310,12 @@ Test cases to pin (SpringBootTest + MockMvc + H2 + deterministic Mock providers)
 5. Cascade delete:
    - `DELETE /api/runs/{id}` removes associated `eval_score` rows cleanly.
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test -Dtest=EvalScoringIntegrationTest`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement `EvaluationOrchestrator` and wire into `EvalCaseWorker`, `EvalRunExecutor`, `EvalRunService`, and `EvalRunController`**
+- [x] **Step 3: Implement `EvaluationOrchestrator` and wire into `EvalCaseWorker`, `EvalRunExecutor`, `EvalRunService`, and `EvalRunController`**
 
 Key rules:
 - `EvaluationOrchestrator.evaluateAndPersist`:
@@ -333,12 +333,12 @@ Key rules:
 - `EvalRunService.deleteRun`:
   - Add `evalScoreMapper.deleteByRunId(runId)` inside the existing transaction.
 
-- [ ] **Step 4: Run full backend test suite**
+- [x] **Step 4: Run full backend test suite**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test`
 Expected: PASS (all existing M1–M3 tests + M4 Tasks 1–3 tests).
 
-- [ ] **Step 5: Commit and push**
+- [x] **Step 5: Commit and push**
 
 ```bash
 git add backend/src/
