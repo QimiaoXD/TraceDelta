@@ -52,3 +52,11 @@ tracedelta:
     default-retry-max-delay-ms: 4000
     redis-rate-limit-enabled: true
     recovery-on-startup: true
+  diff:
+    quality-drop-threshold: 0.20
+    latency-ratio-threshold: 1.50
+    latency-min-delta-ms: 100
+    token-ratio-threshold: 1.30
+    token-min-delta: 20
+    cost-ratio-threshold: 1.30
+    cost-min-delta-usd: 0.0001

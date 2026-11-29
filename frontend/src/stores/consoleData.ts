@@ -11,6 +11,7 @@ import {
 import { listProvidersApi, type ProviderView } from '../api/provider'
 import { listHttpTargetsApi, type HttpTargetView } from '../api/httpTarget'
 import { listRunsApi, type EvalRunSummary } from '../api/run'
+import { listDiffsApi, type DiffReportSummary } from '../api/diff'
 
 export const useConsoleDataStore = defineStore('consoleData', () => {
   const datasets = ref<DatasetItem[]>([])
@@ -25,6 +26,10 @@ export const useConsoleDataStore = defineStore('consoleData', () => {
   const runs = ref<EvalRunSummary[]>([])
   const runsLoaded = ref(false)
   const runNameById = ref<Record<number, string>>({})
+
+  const diffs = ref<DiffReportSummary[]>([])
+  const diffsLoaded = ref(false)
+  const diffNameById = ref<Record<number, string>>({})
 
   const versionsByDataset = ref<Record<number, DatasetVersionItem[]>>({})
   const versionFetchFailed = ref<Record<number, boolean>>({})
@@ -76,6 +81,34 @@ export const useConsoleDataStore = defineStore('consoleData', () => {
     const nextNames = { ...runNameById.value }
     delete nextNames[id]
     runNameById.value = nextNames
+    diffs.value = diffs.value.filter((d) => d.baseRunId !== id && d.candidateRunId !== id)
+  }
+
+  async function fetchDiffs(): Promise<DiffReportSummary[]> {
+    const data = await listDiffsApi()
+    diffs.value = data
+    diffsLoaded.value = true
+    const nextNames = { ...diffNameById.value }
+    for (const d of data) {
+      nextNames[d.id] = d.name
+    }
+    diffNameById.value = nextNames
+    return data
+  }
+
+  function rememberDiffName(id: number, name: string) {
+    diffNameById.value = { ...diffNameById.value, [id]: name }
+  }
+
+  function getCachedDiffName(id: number): string | undefined {
+    return diffNameById.value[id]
+  }
+
+  function removeDiffCache(id: number) {
+    diffs.value = diffs.value.filter((d) => d.id !== id)
+    const nextNames = { ...diffNameById.value }
+    delete nextNames[id]
+    diffNameById.value = nextNames
   }
 
   async function fetchVersions(datasetId: number): Promise<DatasetVersionItem[]> {
@@ -150,6 +183,9 @@ export const useConsoleDataStore = defineStore('consoleData', () => {
     runs.value = []
     runsLoaded.value = false
     runNameById.value = {}
+    diffs.value = []
+    diffsLoaded.value = false
+    diffNameById.value = {}
     versionsByDataset.value = {}
     versionFetchFailed.value = {}
     casesByVersionKey.value = {}
@@ -164,6 +200,8 @@ export const useConsoleDataStore = defineStore('consoleData', () => {
     httpTargetsLoaded,
     runs,
     runsLoaded,
+    diffs,
+    diffsLoaded,
     fetchDatasets,
     fetchProviders,
     fetchHttpTargets,
@@ -171,6 +209,10 @@ export const useConsoleDataStore = defineStore('consoleData', () => {
     rememberRunName,
     getCachedRunName,
     removeRunCache,
+    fetchDiffs,
+    rememberDiffName,
+    getCachedDiffName,
+    removeDiffCache,
     fetchVersions,
     prefetchVersionSummaries,
     fetchCases,

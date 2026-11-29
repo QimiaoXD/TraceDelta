@@ -1,6 +1,8 @@
 package io.tracedelta.runner;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.tracedelta.evaluator.CaseScoreSummary;
+import io.tracedelta.evaluator.EvaluationOrchestrator;
 import io.tracedelta.provider.llm.LlmErrorType;
 import io.tracedelta.provider.llm.LlmResponse;
 import io.tracedelta.runner.ratelimit.RateLimiter;
@@ -38,6 +40,7 @@ public class EvalCaseWorker {
     private final RetryPolicy retryPolicy;
     private final ObjectMapper objectMapper;
     private final TraceSpanWriter traceSpanWriter;
+    private final EvaluationOrchestrator evaluationOrchestrator;
 
     public EvalCaseWorker(
             EvalResultMapper resultMapper,
@@ -46,7 +49,8 @@ public class EvalCaseWorker {
             RateLimiter rateLimiter,
             RetryPolicy retryPolicy,
             ObjectMapper objectMapper,
-            TraceSpanWriter traceSpanWriter) {
+            TraceSpanWriter traceSpanWriter,
+            EvaluationOrchestrator evaluationOrchestrator) {
         this.resultMapper = resultMapper;
         this.attemptMapper = attemptMapper;
         this.concurrencyLimiter = concurrencyLimiter;
@@ -54,6 +58,7 @@ public class EvalCaseWorker {
         this.retryPolicy = retryPolicy;
         this.objectMapper = objectMapper;
         this.traceSpanWriter = traceSpanWriter;
+        this.evaluationOrchestrator = evaluationOrchestrator;
     }
 
     public boolean executeCase(
@@ -154,7 +159,14 @@ public class EvalCaseWorker {
                     response.outputTokens());
 
             if (response.errorType() == LlmErrorType.NONE) {
-                markResultSucceeded(result, response);
+                long scoreStartMs = System.currentTimeMillis();
+                CaseScoreSummary scoreSummary = evaluationOrchestrator.evaluateAndPersist(
+                        run, result, caseSnapshot, response.content());
+                long scoreEndMs = Math.max(scoreStartMs, System.currentTimeMillis());
+                markResultSucceeded(result, response, scoreSummary);
+                if (scoreSummary.totalAssertions() > 0) {
+                    emitEvaluatorSpan(traceId, caseRootSpanId, run, result, attemptNo, scoreStartMs, scoreEndMs, scoreSummary);
+                }
                 emitCaseRootSpan(traceId, caseRootSpanId, run, result, caseStartMs, true, null, null);
                 return true;
             }
@@ -223,9 +235,13 @@ public class EvalCaseWorker {
         attemptMapper.updateById(attempt);
     }
 
-    private void markResultSucceeded(EvalResultEntity result, LlmResponse response) {
+    private void markResultSucceeded(EvalResultEntity result, LlmResponse response, CaseScoreSummary scoreSummary) {
         LocalDateTime now = LocalDateTime.now();
         result.setStatus(EvalResultStatus.EXEC_SUCCEEDED.name());
+        result.setScoreConclusion(scoreSummary.conclusion().name());
+        result.setQualityScore(scoreSummary.qualityScore());
+        result.setAssertionTotal(scoreSummary.totalAssertions());
+        result.setAssertionPassed(scoreSummary.passedAssertions());
         result.setOutputText(response.content());
         result.setLatencyMs(response.latencyMs());
         result.setTtftMs(response.ttftMs());
@@ -237,6 +253,43 @@ public class EvalCaseWorker {
         result.setFinishedAt(now);
         result.setUpdatedAt(now);
         resultMapper.updateById(result);
+    }
+
+    private void emitEvaluatorSpan(
+            String traceId,
+            String caseRootSpanId,
+            EvalRunEntity run,
+            EvalResultEntity result,
+            int attemptNo,
+            long startMs,
+            long endMs,
+            CaseScoreSummary summary) {
+        TraceSpanEntity span = new TraceSpanEntity();
+        span.setTraceId(traceId);
+        span.setSpanId(TraceIdGenerator.newSpanId());
+        span.setParentSpanId(caseRootSpanId);
+        span.setRunId(run.getId());
+        span.setEvalResultId(result.getId());
+        span.setCaseKey(result.getCaseKey());
+        span.setAttemptNo(attemptNo);
+        span.setSpanName("eval.score.rules");
+        span.setSpanKind(SpanKind.EVALUATOR.name());
+        span.setStatus(SpanStatus.OK.name());
+        span.setStartTimeMs(startMs);
+        span.setEndTimeMs(endMs);
+        span.setDurationMs(Math.max(0L, endMs - startMs));
+        Map<String, Object> attrs = new LinkedHashMap<>();
+        attrs.put("tracedelta.score.conclusion", summary.conclusion().name());
+        attrs.put("tracedelta.score.quality", summary.qualityScore());
+        attrs.put("tracedelta.score.passed_count", summary.passedAssertions());
+        attrs.put("tracedelta.score.total_count", summary.totalAssertions());
+        if (summary.firstFailedType() != null) {
+            attrs.put("tracedelta.score.first_failed_type", summary.firstFailedType());
+            attrs.put("tracedelta.score.first_failed_reason", summary.firstFailedReason());
+        }
+        span.setAttributesJson(writeJsonQuietly(attrs));
+        span.setCreatedAt(LocalDateTime.now());
+        traceSpanWriter.submit(span);
     }
 
     private void markResultFailed(EvalResultEntity result, String errorType, String errorMessage) {

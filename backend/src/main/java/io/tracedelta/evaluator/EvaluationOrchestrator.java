@@ -1,0 +1,218 @@
+package io.tracedelta.evaluator;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.tracedelta.dataset.CaseAssertion;
+import io.tracedelta.runner.EvalResultEntity;
+import io.tracedelta.runner.EvalRunEntity;
+import io.tracedelta.runner.EvalScoreConclusion;
+import io.tracedelta.target.CaseSnapshot;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.ConcurrencyFailureException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@Service
+public class EvaluationOrchestrator {
+
+    private static final Logger log = LoggerFactory.getLogger(EvaluationOrchestrator.class);
+    private static final int MAX_REASON_LEN = 980;
+    private static final int MAX_PERSIST_ATTEMPTS = 3;
+    private static final TypeReference<List<CaseAssertion>> ASSERTION_LIST_TYPE = new TypeReference<>() {};
+
+    private final RuleEvaluatorRegistry registry;
+    private final EvalScoreMapper scoreMapper;
+    private final TransactionTemplate transactionTemplate;
+    private final ObjectMapper objectMapper;
+
+    public EvaluationOrchestrator(
+            RuleEvaluatorRegistry registry,
+            EvalScoreMapper scoreMapper,
+            TransactionTemplate transactionTemplate,
+            ObjectMapper objectMapper) {
+        this.registry = registry;
+        this.scoreMapper = scoreMapper;
+        this.transactionTemplate = transactionTemplate;
+        this.objectMapper = objectMapper;
+    }
+
+    public CaseScoreSummary evaluateAndPersist(
+            EvalRunEntity run,
+            EvalResultEntity result,
+            CaseSnapshot snapshot,
+            String outputText) {
+        if (!Boolean.TRUE.equals(run.getRuleEvalEnabled())) {
+            return CaseScoreSummary.unscored();
+        }
+        if (snapshot == null || snapshot.assertionsJson() == null || snapshot.assertionsJson().isBlank()) {
+            return CaseScoreSummary.unscored();
+        }
+
+        List<CaseAssertion> assertions;
+        try {
+            assertions = objectMapper.readValue(snapshot.assertionsJson(), ASSERTION_LIST_TYPE);
+        } catch (Exception ex) {
+            log.warn("Failed to parse frozen assertions for run={} case={}: {}",
+                    run.getId(), result.getCaseKey(), ex.getMessage());
+            return CaseScoreSummary.unscored();
+        }
+        if (assertions == null || assertions.isEmpty()) {
+            return CaseScoreSummary.unscored();
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        List<EvalScoreEntity> scoreRows = new ArrayList<>(assertions.size());
+        BigDecimal scoreSum = BigDecimal.ZERO;
+        int passedCount = 0;
+        String firstFailedType = null;
+        String firstFailedReason = null;
+
+        for (int i = 0; i < assertions.size(); i++) {
+            CaseAssertion assertion = assertions.get(i);
+            String canonicalType = assertion.type().trim().toLowerCase(Locale.ROOT);
+            RuleEvalOutcome outcome = evaluateSingle(canonicalType, snapshot, outputText, assertion, i);
+
+            BigDecimal normalizedScore = clampScore(outcome.score());
+            scoreSum = scoreSum.add(normalizedScore);
+            if (outcome.passed()) {
+                passedCount++;
+            } else if (firstFailedType == null) {
+                firstFailedType = canonicalType;
+                firstFailedReason = truncate(outcome.reason());
+            }
+
+            EvalScoreEntity row = new EvalScoreEntity();
+            row.setRunId(run.getId());
+            row.setEvalResultId(result.getId());
+            row.setCaseKey(result.getCaseKey());
+            row.setEvaluatorType(canonicalType);
+            row.setEvaluatorName("rule:" + canonicalType);
+            row.setAssertionIndex(i);
+            row.setScore(normalizedScore);
+            row.setPassed(outcome.passed());
+            row.setReason(truncate(outcome.reason()));
+            row.setDetailJson(writeJsonQuietly(outcome.detail()));
+            row.setCreatedAt(now);
+            scoreRows.add(row);
+        }
+
+        boolean allPassed = passedCount == assertions.size();
+        BigDecimal qualityScore = scoreSum.divide(
+                BigDecimal.valueOf(assertions.size()), 4, RoundingMode.HALF_UP);
+        EvalScoreConclusion conclusion = allPassed ? EvalScoreConclusion.PASSED : EvalScoreConclusion.FAILED;
+
+        persistScoresSafely(result.getId(), scoreRows);
+
+        return new CaseScoreSummary(
+                conclusion,
+                qualityScore,
+                assertions.size(),
+                passedCount,
+                firstFailedType,
+                firstFailedReason,
+                scoreRows);
+    }
+
+    /**
+     * Avoids MySQL InnoDB gap-lock deadlocks under high virtual-thread concurrency:
+     * never issue a secondary-index range DELETE on non-existent rows; instead perform a
+     * non-locking read first and delete stale rows strictly by primary key, with bounded
+     * retry on transient ConcurrencyFailureException.
+     */
+    private void persistScoresSafely(Long resultId, List<EvalScoreEntity> scoreRows) {
+        for (int attempt = 1; attempt <= MAX_PERSIST_ATTEMPTS; attempt++) {
+            try {
+                List<EvalScoreEntity> existing = scoreMapper.findByResultIdOrdered(resultId);
+                transactionTemplate.executeWithoutResult(status -> {
+                    if (existing != null && !existing.isEmpty()) {
+                        for (EvalScoreEntity stale : existing) {
+                            if (stale.getId() != null) {
+                                scoreMapper.deleteById(stale.getId());
+                            }
+                        }
+                    }
+                    for (EvalScoreEntity row : scoreRows) {
+                        row.setId(null);
+                        scoreMapper.insert(row);
+                    }
+                });
+                return;
+            } catch (ConcurrencyFailureException ex) {
+                if (attempt == MAX_PERSIST_ATTEMPTS) {
+                    throw ex;
+                }
+                log.warn("Transient DB concurrency conflict while persisting eval_score for resultId={} (attempt {}/{}), retrying",
+                        resultId, attempt, MAX_PERSIST_ATTEMPTS);
+                try {
+                    Thread.sleep(10L * attempt + ThreadLocalRandom.current().nextLong(5L, 25L));
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw ex;
+                }
+            }
+        }
+    }
+
+    private RuleEvalOutcome evaluateSingle(
+            String canonicalType,
+            CaseSnapshot snapshot,
+            String outputText,
+            CaseAssertion assertion,
+            int index) {
+        Optional<RuleAssertionEvaluator> evaluator = registry.find(canonicalType);
+        if (evaluator.isEmpty()) {
+            return RuleEvalOutcome.fail(
+                    "Unsupported evaluator type: " + canonicalType,
+                    Map.of("type", canonicalType));
+        }
+        try {
+            return evaluator.get().evaluate(new RuleEvalContext(snapshot, outputText, assertion, index));
+        } catch (Exception ex) {
+            log.warn("Unexpected rule evaluator failure type={} idx={}: {}", canonicalType, index, ex.getMessage());
+            return RuleEvalOutcome.fail(
+                    "Evaluator runtime error: " + ex.getMessage(),
+                    Map.of("type", canonicalType));
+        }
+    }
+
+    private static BigDecimal clampScore(BigDecimal raw) {
+        if (raw == null) {
+            return RuleEvalOutcome.SCORE_FAIL;
+        }
+        if (raw.compareTo(BigDecimal.ZERO) < 0) {
+            return RuleEvalOutcome.SCORE_FAIL;
+        }
+        if (raw.compareTo(BigDecimal.ONE) > 0) {
+            return RuleEvalOutcome.SCORE_PASS;
+        }
+        return raw.setScale(4, RoundingMode.HALF_UP);
+    }
+
+    private String writeJsonQuietly(Object obj) {
+        if (obj == null) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(obj);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static String truncate(String msg) {
+        if (msg == null || msg.length() <= MAX_REASON_LEN) {
+            return msg;
+        }
+        return msg.substring(0, MAX_REASON_LEN) + "...";
+    }
+}

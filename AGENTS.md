@@ -7,7 +7,7 @@
 
 ## 2. 接续必读（按顺序）
 1. 唯一权威设计文档：`docs/superpowers/specs/2026-11-26-tracedelta-design.md`
-2. 当前里程碑实现计划：`docs/superpowers/plans/` 下最新计划（M1 `2026-11-26-m1-foundation-dataset-mock.md`、M2 `2026-11-27-m2-eval-engine.md` 与 M3 `2026-11-28-m3-trace-http-target.md` 已完成并合入 `main`，下一里程碑为 M4：规则评分器 + 五维 Regression Diff + 公平性校验与规则化 Span 诊断线索）
+2. 当前里程碑实现计划：`docs/superpowers/plans/` 下最新计划（M1 `2026-11-26-m1-foundation-dataset-mock.md`、M2 `2026-11-27-m2-eval-engine.md`、M3 `2026-11-28-m3-trace-http-target.md` 与 M4 `2026-11-29-m4-evaluator-diff.md` 已完成，下一里程碑为 M5：Quality Gate 质量门禁 + L2 离线重评 + 内置中文 RAG 靶场 + LLM-as-a-Judge + 毕业论文对照实测）
 3. 最近提交记录：`git log -n 10 --oneline` 与当前分支 `git branch`
 
 ## 3. 本机环境约定（macOS Apple Silicon）

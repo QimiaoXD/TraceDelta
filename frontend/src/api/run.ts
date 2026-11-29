@@ -15,6 +15,8 @@ export type EvalResultStatus =
   | 'EXEC_FAILED'
   | 'SKIPPED'
 
+export type EvalScoreConclusion = 'PASSED' | 'FAILED' | 'UNSCORED'
+
 export type EvalAttemptStatus =
   | 'RUNNING'
   | 'SUCCEEDED'
@@ -54,6 +56,13 @@ export interface EvalRunSummary {
   cancelRequested: boolean
   traceIncomplete: boolean
   traceDroppedCount: number
+  ruleEvalEnabled: boolean
+  scoredCases: number
+  passedCases: number
+  scoreFailedCases: number
+  unscoredCases: number
+  passRate: number | null
+  avgQualityScore: number | null
   createdAt: string
   startedAt: string | null
   finishedAt: string | null
@@ -62,6 +71,7 @@ export interface EvalRunSummary {
 export interface EvalRunDetail extends EvalRunSummary {
   datasetVersionId: number
   targetConfigSnapshotJson: string
+  evaluatorConfigSnapshotJson: string | null
   maxAttempts: number
   requestTimeoutMs: number
   rateLimitPerSec: number
@@ -80,7 +90,10 @@ export interface EvalResultItem {
   caseHash: string
   traceId: string | null
   status: EvalResultStatus
-  scoreConclusion: string
+  scoreConclusion: EvalScoreConclusion
+  qualityScore: number | null
+  assertionTotal: number
+  assertionPassed: number
   attemptCount: number
   hasInterruptedUnknown: boolean
   outputText: string | null
@@ -113,6 +126,30 @@ export interface EvalAttemptItem {
   finishedAt: string | null
 }
 
+export interface EvalScoreItem {
+  id: number
+  runId: number
+  evalResultId: number
+  caseKey: string
+  evaluatorType: string
+  evaluatorName: string
+  assertionIndex: number
+  score: number
+  passed: boolean
+  reason: string | null
+  detailJson: string | null
+  createdAt: string
+}
+
+export interface EvaluatorBreakdownItem {
+  evaluatorType: string
+  totalCount: number
+  passedCount: number
+  failedCount: number
+  passRate: number | null
+  avgScore: number | null
+}
+
 export interface CreateEvalRunPayload {
   name?: string
   datasetId: number
@@ -130,6 +167,7 @@ export interface CreateEvalRunPayload {
   rateLimitBurst?: number
   maxCostUsd?: number | null
   maxTotalTokens?: number | null
+  ruleEvalEnabled?: boolean
 }
 
 export function isActiveRunStatus(status: EvalRunStatus): boolean {
@@ -155,7 +193,7 @@ export async function getRunDetailApi(id: number): Promise<EvalRunDetail> {
 
 export async function listRunResultsApi(
   id: number,
-  params?: { status?: EvalResultStatus; q?: string },
+  params?: { status?: EvalResultStatus; scoreConclusion?: EvalScoreConclusion; q?: string },
 ): Promise<EvalResultItem[]> {
   const { data } = await http.get<ApiResponse<EvalResultItem[]>>(`/runs/${id}/results`, {
     params,
@@ -169,6 +207,23 @@ export async function listResultAttemptsApi(
 ): Promise<EvalAttemptItem[]> {
   const { data } = await http.get<ApiResponse<EvalAttemptItem[]>>(
     `/runs/${runId}/results/${resultId}/attempts`,
+  )
+  return data.data
+}
+
+export async function listResultScoresApi(
+  runId: number,
+  resultId: number,
+): Promise<EvalScoreItem[]> {
+  const { data } = await http.get<ApiResponse<EvalScoreItem[]>>(
+    `/runs/${runId}/results/${resultId}/scores`,
+  )
+  return data.data
+}
+
+export async function getRunScoreBreakdownApi(runId: number): Promise<EvaluatorBreakdownItem[]> {
+  const { data } = await http.get<ApiResponse<EvaluatorBreakdownItem[]>>(
+    `/runs/${runId}/score-breakdown`,
   )
   return data.data
 }

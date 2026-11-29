@@ -51,6 +51,14 @@ public class EvalRunEntity {
     private Boolean cancelRequested;
     private Boolean traceIncomplete;
     private Integer traceDroppedCount;
+    private Boolean ruleEvalEnabled;
+    private String evaluatorConfigSnapshotJson;
+    private Integer scoredCases;
+    private Integer passedCases;
+    private Integer scoreFailedCases;
+    private Integer unscoredCases;
+    private BigDecimal passRate;
+    private BigDecimal avgQualityScore;
     private LocalDateTime createdAt;
     private LocalDateTime startedAt;
     private LocalDateTime finishedAt;
@@ -138,6 +146,22 @@ public class EvalRunEntity {
     public void setTraceIncomplete(Boolean traceIncomplete) { this.traceIncomplete = traceIncomplete; }
     public Integer getTraceDroppedCount() { return traceDroppedCount; }
     public void setTraceDroppedCount(Integer traceDroppedCount) { this.traceDroppedCount = traceDroppedCount; }
+    public Boolean getRuleEvalEnabled() { return ruleEvalEnabled; }
+    public void setRuleEvalEnabled(Boolean ruleEvalEnabled) { this.ruleEvalEnabled = ruleEvalEnabled; }
+    public String getEvaluatorConfigSnapshotJson() { return evaluatorConfigSnapshotJson; }
+    public void setEvaluatorConfigSnapshotJson(String evaluatorConfigSnapshotJson) { this.evaluatorConfigSnapshotJson = evaluatorConfigSnapshotJson; }
+    public Integer getScoredCases() { return scoredCases; }
+    public void setScoredCases(Integer scoredCases) { this.scoredCases = scoredCases; }
+    public Integer getPassedCases() { return passedCases; }
+    public void setPassedCases(Integer passedCases) { this.passedCases = passedCases; }
+    public Integer getScoreFailedCases() { return scoreFailedCases; }
+    public void setScoreFailedCases(Integer scoreFailedCases) { this.scoreFailedCases = scoreFailedCases; }
+    public Integer getUnscoredCases() { return unscoredCases; }
+    public void setUnscoredCases(Integer unscoredCases) { this.unscoredCases = unscoredCases; }
+    public BigDecimal getPassRate() { return passRate; }
+    public void setPassRate(BigDecimal passRate) { this.passRate = passRate; }
+    public BigDecimal getAvgQualityScore() { return avgQualityScore; }
+    public void setAvgQualityScore(BigDecimal avgQualityScore) { this.avgQualityScore = avgQualityScore; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
     public LocalDateTime getStartedAt() { return startedAt; }

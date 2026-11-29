@@ -9,6 +9,8 @@ import HttpTargetsView from '../views/HttpTargetsView.vue'
 import RunsView from '../views/RunsView.vue'
 import RunDetailView from '../views/RunDetailView.vue'
 import TraceDetailView from '../views/TraceDetailView.vue'
+import DiffsView from '../views/DiffsView.vue'
+import DiffDetailView from '../views/DiffDetailView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -57,6 +59,16 @@ const router = createRouter({
           path: 'traces/:traceId',
           name: 'trace-detail',
           component: TraceDetailView,
+        },
+        {
+          path: 'diffs',
+          name: 'diffs',
+          component: DiffsView,
+        },
+        {
+          path: 'diffs/:id',
+          name: 'diff-detail',
+          component: DiffDetailView,
         },
       ],
     },
