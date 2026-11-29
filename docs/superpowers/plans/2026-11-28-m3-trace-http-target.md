@@ -122,7 +122,7 @@
   - `EvalRunMapper.incrementTraceDropped(@Param("runId") Long runId, @Param("delta") int delta, @Param("now") LocalDateTime now)`
   - `TraceWriterProperties` (`queueCapacity=4096`, `batchSize=100`, `flushIntervalMs=500`, `syncFallbackOnFull=true`, `maxPayloadChars=32768`)
 
-- [ ] **Step 1: Write failing test `TracePersistenceTest.java`**
+- [x] **Step 1: Write failing test `TracePersistenceTest.java`**
 
 ```java
 @SpringBootTest
@@ -152,12 +152,12 @@ class TracePersistenceTest {
 }
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test -Dtest=TracePersistenceTest`
 Expected: FAIL (compilation error — classes not yet created).
 
-- [ ] **Step 3: Implement `V5__init_trace_and_http_target.sql`, properties, enums, entities, and mappers**
+- [x] **Step 3: Implement `V5__init_trace_and_http_target.sql`, properties, enums, entities, and mappers**
 
 Key schema rules in `V5__init_trace_and_http_target.sql` (MySQL 8 + H2 `MODE=MySQL` compatible):
 - `ALTER TABLE eval_run MODIFY COLUMN provider_id BIGINT NULL;`
@@ -171,12 +171,12 @@ Key schema rules in `V5__init_trace_and_http_target.sql` (MySQL 8 + H2 `MODE=MyS
 - Separate indexes: `idx_trace_span_trace_time (trace_id, start_time_ms)`, `idx_trace_span_run (run_id)`, `idx_trace_span_result (eval_result_id, attempt_no, start_time_ms)`.
 - Configure `tracedelta.trace.*` and `tracedelta.security.ssrf.*` defaults in `application.yml` and `application-test.yml` (in test profile, small flush interval like `50ms` for fast tests).
 
-- [ ] **Step 4: Run test suite to verify pass**
+- [x] **Step 4: Run test suite to verify pass**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test`
 Expected: PASS (all M1/M2 tests + `TracePersistenceTest` green).
 
-- [ ] **Step 5: Commit and push**
+- [x] **Step 5: Commit and push**
 
 ```bash
 git add backend/src/main/resources/db/migration/V5__init_trace_and_http_target.sql backend/src/main/resources/application.yml backend/src/test/resources/application-test.yml backend/src/main/java/io/tracedelta/provider/llm/LlmErrorType.java backend/src/main/java/io/tracedelta/runner/EvalRunEntity.java backend/src/main/java/io/tracedelta/runner/EvalResultEntity.java backend/src/main/java/io/tracedelta/runner/EvalRunMapper.java backend/src/main/java/io/tracedelta/trace/ backend/src/test/java/io/tracedelta/trace/TracePersistenceTest.java
@@ -211,7 +211,7 @@ git push -u origin feat/m3-trace-http-target
     - `TraceWriterStats stats()`
     - `int droppedCountForRun(Long runId)`
 
-- [ ] **Step 1: Write failing tests `SensitiveDataSanitizerTest.java` & `BoundedAsyncTraceSpanWriterTest.java`**
+- [x] **Step 1: Write failing tests `SensitiveDataSanitizerTest.java` & `BoundedAsyncTraceSpanWriterTest.java`**
 
 Tests must assert:
 - `SensitiveDataSanitizerTest` (Review Focus #3):
@@ -224,12 +224,12 @@ Tests must assert:
   - Queue-full + DB failure drop accounting: when queue is full AND batch/fallback DB write throws `DataAccessException`, `submit(...)` NEVER throws, increments `droppedCount`, records `droppedCountForRun(runId) > 0`, and invokes `evalRunMapper.incrementTraceDropped(runId, ...)`.
   - `@PreDestroy` / `close()` drains queued spans before shutdown.
 
-- [ ] **Step 2: Run tests to verify failure**
+- [x] **Step 2: Run tests to verify failure**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test -Dtest=SensitiveDataSanitizerTest,BoundedAsyncTraceSpanWriterTest`
 Expected: FAIL (classes not found).
 
-- [ ] **Step 3: Implement `SensitiveDataSanitizer`, `TraceWriterStats`, `TraceSpanWriter`, `BoundedAsyncTraceSpanWriter`**
+- [x] **Step 3: Implement `SensitiveDataSanitizer`, `TraceWriterStats`, `TraceSpanWriter`, `BoundedAsyncTraceSpanWriter`**
 
 Design details for `BoundedAsyncTraceSpanWriter`:
 - Uses `ArrayBlockingQueue<TraceSpanEntity>(properties.getQueueCapacity())`.
@@ -239,12 +239,12 @@ Design details for `BoundedAsyncTraceSpanWriter`:
 - On async batch write failure: try single-row fallback for each span in batch (so one bad row never drops the whole batch); any span still failing is counted as dropped and marks its `runId` incomplete.
 - Support package-private constructor/hook for injectable `BatchPersister` functional interface so unit tests can simulate DB failures deterministically without fragile mocks.
 
-- [ ] **Step 4: Run test suite to verify pass**
+- [x] **Step 4: Run test suite to verify pass**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test`
 Expected: PASS.
 
-- [ ] **Step 5: Commit and push**
+- [x] **Step 5: Commit and push**
 
 ```bash
 git add backend/src/main/java/io/tracedelta/trace/ backend/src/test/java/io/tracedelta/trace/
@@ -283,7 +283,7 @@ git push
     - `GET /api/traces/{traceId}` -> `ApiResponse<TraceDetailView>`
     - `GET /api/traces/writer-stats` -> `ApiResponse<TraceWriterStatsView>`
 
-- [ ] **Step 1: Write failing integration test `TraceInstrumentationIntegrationTest.java`**
+- [x] **Step 1: Write failing integration test `TraceInstrumentationIntegrationTest.java`**
 
 Tests must assert (including Review Focus #2, #3, #5):
 - Creating and completing a Mock `PROMPT` run generates a non-null 32-hex `traceId` on every `EvalResult`.
@@ -296,12 +296,12 @@ Tests must assert (including Review Focus #2, #3, #5):
 - `GET /api/traces/writer-stats` returns valid stats with `flushedCount > 0`.
 - Deleting the completed Run (`DELETE /api/runs/{id}`) transactionally removes all associated `trace_span` rows (`GET /api/traces/{traceId}` then returns 404).
 
-- [ ] **Step 2: Run test to verify failure**
+- [x] **Step 2: Run test to verify failure**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test -Dtest=TraceInstrumentationIntegrationTest`
 Expected: FAIL (endpoints & traceId not wired yet).
 
-- [ ] **Step 3: Wire Trace instrumentation across `PromptTarget`, `EvalCaseWorker`, `EvalRunExecutor`, `EvalRunService`, and create `TraceQueryService` & `TraceController`**
+- [x] **Step 3: Wire Trace instrumentation across `PromptTarget`, `EvalCaseWorker`, `EvalRunExecutor`, `EvalRunService`, and create `TraceQueryService` & `TraceController`**
 
 Key wiring rules:
 - `EvalRunService.createAndStart`: assign `result.setTraceId(TraceIdGenerator.newTraceId())` for every `EvalResultEntity`; initialize `run.setTraceIncomplete(false)` and `run.setTraceDroppedCount(0)`.
@@ -310,12 +310,12 @@ Key wiring rules:
 - `EvalCaseWorker.executeCase`: ensure `traceId` exists (fallback generate & persist if a legacy row has null `traceId`); open `caseRootSpanId` at case start, wrap each attempt with `attemptSpanId`, submit target child `SpanDraft`s with `parentSpanId = attemptSpanId`, close `attemptSpan` and `caseRootSpan`, and submit via `traceSpanWriter.submit(...)`.
 - `EvalRunExecutor.finalizeRun`: invoke `traceSpanWriter.flushAll(Duration.ofSeconds(2))` before final stats aggregation, and sync `traceIncomplete` / `traceDroppedCount` from DB & writer so immediate client polls see persisted spans (Review Focus #5).
 
-- [ ] **Step 4: Run full backend test suite to verify pass**
+- [x] **Step 4: Run full backend test suite to verify pass**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test`
 Expected: PASS (all existing M1/M2 tests + `TraceInstrumentationIntegrationTest` green).
 
-- [ ] **Step 5: Commit and push**
+- [x] **Step 5: Commit and push**
 
 ```bash
 git add backend/src/main/java/io/tracedelta/target/ backend/src/main/java/io/tracedelta/runner/ backend/src/main/java/io/tracedelta/trace/ backend/src/test/java/io/tracedelta/trace/TraceInstrumentationIntegrationTest.java
@@ -347,7 +347,7 @@ git push
   - `JsonPathExtractor`:
     - `Optional<String> extract(String responseBody, String jsonPath)` (supports `$`, `$.a.b`, `$.choices[0].message.content`, `$['key-name'][1]`)
 
-- [ ] **Step 1: Write failing tests `SsrfGuardTest.java`, `HttpRequestTemplateRendererTest.java`, `JsonPathExtractorTest.java`**
+- [x] **Step 1: Write failing tests `SsrfGuardTest.java`, `HttpRequestTemplateRendererTest.java`, `JsonPathExtractorTest.java`**
 
 Tests must assert:
 - `SsrfGuardTest` (Review Focus #1):
@@ -364,23 +364,23 @@ Tests must assert:
   - Extracts `$.data.answer`, `$.choices[0].message.content`, `$['x-output'][1].text`, numeric/boolean leaf values as string, and `$` as full body.
   - Returns `Optional.empty()` cleanly for missing path, out-of-bounds array index, or invalid JSON without throwing NPE.
 
-- [ ] **Step 2: Run tests to verify failure**
+- [x] **Step 2: Run tests to verify failure**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test -Dtest=SsrfGuardTest,HttpRequestTemplateRendererTest,JsonPathExtractorTest`
 Expected: FAIL (classes not found).
 
-- [ ] **Step 3: Implement `SsrfProperties`, `HostResolver`, `SsrfBlockedException`, `SsrfGuard`, `HttpRequestTemplateRenderer`, `JsonPathExtractor`**
+- [x] **Step 3: Implement `SsrfProperties`, `HostResolver`, `SsrfBlockedException`, `SsrfGuard`, `HttpRequestTemplateRenderer`, `JsonPathExtractor`**
 
 Key implementation rules:
 - `SsrfGuard` checks IPv4 byte prefixes explicitly (including extracting the 4-byte IPv4 payload from `::ffff:a.b.c.d` mapped IPv6 addresses) and IPv6 ULA (`(bytes[0] & 0xfe) == 0xfc`).
 - `HttpRequestTemplateRenderer` scans JSON string quotes properly (or uses Jackson's `JsonStringEncoder.getInstance().quoteAsString(value)`) when a `{{var}}` placeholder appears inside quotes.
 
-- [ ] **Step 4: Run test suite to verify pass**
+- [x] **Step 4: Run test suite to verify pass**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test`
 Expected: PASS.
 
-- [ ] **Step 5: Commit and push**
+- [x] **Step 5: Commit and push**
 
 ```bash
 git add backend/src/main/java/io/tracedelta/target/http/ backend/src/test/java/io/tracedelta/target/http/
@@ -423,7 +423,7 @@ git push
     - `POST /api/http-targets/{id}/test` -> `ApiResponse<HttpTargetSmokeTestView>`
   - `CreateEvalRunRequest` accepts either `targetType=PROMPT` (requires `providerId`) OR `targetType=HTTP` (requires `httpTargetId`).
 
-- [ ] **Step 1: Write failing tests `HttpTargetControllerTest.java` & `HttpTargetEvalRunIntegrationTest.java`**
+- [x] **Step 1: Write failing tests `HttpTargetControllerTest.java` & `HttpTargetEvalRunIntegrationTest.java`**
 
 Tests must assert (using OkHttp `MockWebServer` on `127.0.0.1` with explicit test whitelist toggle or custom `SsrfProperties` test bean):
 - `HttpTargetControllerTest` (Review Focus #1 & #3):
@@ -441,12 +441,12 @@ Tests must assert (using OkHttp `MockWebServer` on `127.0.0.1` with explicit tes
   - Unmatched JSONPath returns non-retryable `MALFORMED_RESPONSE` (`attemptCount == 1`).
   - Rate-limit 429 from `MockWebServer` triggers retry (`attemptCount == 2`) and succeeds on second attempt.
 
-- [ ] **Step 2: Run tests to verify failure**
+- [x] **Step 2: Run tests to verify failure**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test -Dtest=HttpTargetControllerTest,HttpTargetEvalRunIntegrationTest`
 Expected: FAIL (classes/endpoints not yet created).
 
-- [ ] **Step 3: Implement `HttpTarget` persistence, service, controller, `EvalTarget` strategy, and `EvalRunService` dual-target support**
+- [x] **Step 3: Implement `HttpTarget` persistence, service, controller, `EvalTarget` strategy, and `EvalRunService` dual-target support**
 
 Key implementation details:
 - `HttpTarget` uses a shared JDK `HttpClient` built with `.followRedirects(HttpClient.Redirect.NEVER)` and `.connectTimeout(Duration.ofSeconds(10))` (closed cleanly on `@PreDestroy`).
@@ -455,12 +455,12 @@ Key implementation details:
 - Emit `TEMPLATE_RENDER` (for body rendering when applicable) + outer `HTTP_CALL` `SpanDraft` with sanitized request headers/body & response preview.
 - In `EvalRunService.createAndStart`: validate `providerId` for `PROMPT` and `httpTargetId` for `HTTP`; for `HTTP` runs, set `run.setProviderId(null)`, `run.setHttpTargetId(httpTarget.getId())`, `run.setProviderNameSnapshot(httpTarget.getName())`, `run.setModelSnapshot(httpTarget.getHttpMethod() + " " + summarizeUrlHostPath(httpTarget.getUrl()))`, and freeze sanitized `TargetConfigSnapshot`.
 
-- [ ] **Step 4: Run full backend test suite to verify pass**
+- [x] **Step 4: Run full backend test suite to verify pass**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test`
 Expected: PASS.
 
-- [ ] **Step 5: Commit and push**
+- [x] **Step 5: Commit and push**
 
 ```bash
 git add backend/src/main/java/io/tracedelta/target/ backend/src/main/java/io/tracedelta/runner/ backend/src/test/java/io/tracedelta/target/http/
@@ -498,36 +498,36 @@ git push
     - Honest incomplete-trace warning if `trace.traceIncomplete === true`
     - Full Light / Dark / System theme support and keyboard navigation (`Tab` / `Enter` on span rows).
 
-- [ ] **Step 1: Add TypeScript API clients (`api/httpTarget.ts`, `api/trace.ts`), extend `api/run.ts` and `stores/consoleData.ts`**
+- [x] **Step 1: Add TypeScript API clients (`api/httpTarget.ts`, `api/trace.ts`), extend `api/run.ts` and `stores/consoleData.ts`**
 
 Match exact backend DTO field names for `HttpTargetView`, `HttpTargetUpsertRequest`, `HttpTargetSmokeTestView`, `TraceDetailView`, `TraceSpanView`, `EvalRunDetail`, and `EvalResultItem`.
 
-- [ ] **Step 2: Build `components/TraceWaterfall.vue` and `views/TraceDetailView.vue`**
+- [x] **Step 2: Build `components/TraceWaterfall.vue` and `views/TraceDetailView.vue`**
 
 Follow `DESIGN.md` Monochrome Precision Console:
 - No flashy rainbow bars; use neutral Zinc bar fills with subtle kind badges (`CASE_ROOT`, `ATTEMPT`, `PROMPT_RENDER`, `TEMPLATE_RENDER`, `LLM_CALL`, `HTTP_CALL`) and semantic error accent (`--td-danger-*`) only when `span.status === 'ERROR'`.
 - Show exact `startOffsetMs`, `durationMs`, `ttftMs`, `inputTokens/outputTokens`, and `estimatedCostUsd` in `mono` (`tabular-nums`).
 - Span detail panel shows structured OTel attributes (`gen_ai.*`, `http.*`) + pretty-printed JSON/text payloads with `[REDACTED]` visibly intact.
 
-- [ ] **Step 3: Build `views/HttpTargetsView.vue` and wire routes & sidebar in `router/index.ts` and `layouts/MainLayout.vue`**
+- [x] **Step 3: Build `views/HttpTargetsView.vue` and wire routes & sidebar in `router/index.ts` and `layouts/MainLayout.vue`**
 
 Features in `HttpTargetsView.vue`:
 - Compact table listing Name, Method + URL, JSONPath, Timeout, masked Header count, Updated At, Smoke Test button, Edit, Delete.
 - Create/Edit modal with Method selector (`POST`/`GET`/`PUT`/`PATCH`), URL input (with concise SSRF protection hint), Headers key-value editor (marks sensitive keys like `Authorization`/`X-Api-Key` as encrypted at rest; on edit shows masked preview and leaves unchanged if untouched), JSON Request Body template (`{{question}}`), Response JSONPath (`$.data.answer`), Timeout.
 - Single Smoke Test dialog allowing custom sample JSON input (default `{"question": "你好，请介绍一下 TraceDelta"}`), showing real HTTP status, latency, extracted output, raw preview, or SSRF block error.
 
-- [ ] **Step 4: Upgrade `RunsView.vue` and `RunDetailView.vue` for HTTP targets & Trace waterfall**
+- [x] **Step 4: Upgrade `RunsView.vue` and `RunDetailView.vue` for HTTP targets & Trace waterfall**
 
 - `RunsView.vue`: add segmented target type switch (`Prompt 目标` / `HTTP 目标`) in Create Run dialog; when `HTTP` is selected, show HTTP Target dropdown + URL/JSONPath preview and omit Provider/Prompt fields.
 - `RunDetailView.vue`:
   - Render `traceIncomplete` honest warning banner when `run.traceIncomplete` is true (`共丢弃 run.traceDroppedCount 条诊断 Span，不影响用例评测结果`).
   - Upgrade Case Inspector drawer with segmented switch (`Trace 瀑布图` / `EvalAttempt 时间线`) + "全屏回放" link to `/traces/${selectedResult.traceId}` (only when `traceId` is present).
 
-- [ ] **Step 5: Update `DESIGN.md` and `PRODUCT.md` to sync M1 + M2 + M3 scope**
+- [x] **Step 5: Update `DESIGN.md` and `PRODUCT.md` to sync M1 + M2 + M3 scope**
 
 Document the new `外部接口（HttpTarget）` view, dual-target Run modal, and `Trace 瀑布图` replay view truthfully, keeping M4–M5 clearly marked as future milestones.
 
-- [ ] **Step 6: Verify frontend build and backend full test suite**
+- [x] **Step 6: Verify frontend build and backend full test suite**
 
 Run:
 ```bash
@@ -536,7 +536,7 @@ JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH=
 ```
 Expected: `vue-tsc --noEmit && vite build` exits 0 with zero type/build errors, and all backend JUnit tests pass.
 
-- [ ] **Step 7: Commit and push**
+- [x] **Step 7: Commit and push**
 
 ```bash
 git add frontend/ DESIGN.md PRODUCT.md
