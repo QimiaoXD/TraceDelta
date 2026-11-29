@@ -370,7 +370,7 @@ git push origin feat/m4-evaluator-diff
   - `SpanDiagnosticAnalyzer.analyze(EvalRunEntity baseRun, EvalRunEntity candRun, EvalResultEntity baseRes, EvalResultEntity candRes, List<EvalScoreEntity> baseScores, List<EvalScoreEntity> candScores, List<TraceSpanEntity> baseSpans, List<TraceSpanEntity> candSpans, boolean fairComparison)` → `CaseDiagnostics`
   - `RegressionDiffEngine.compute(EvalRunEntity baseRun, EvalRunEntity candRun, List<EvalResultEntity> baseResults, List<EvalResultEntity> candResults, Map<Long, List<EvalScoreEntity>> baseScoresByResult, Map<Long, List<EvalScoreEntity>> candScoresByResult, Map<Long, List<TraceSpanEntity>> baseSpansByResult, Map<Long, List<TraceSpanEntity>> candSpansByResult, List<EvaluatorBreakdownRow> baseBreakdown, List<EvaluatorBreakdownRow> candBreakdown, DiffThresholds thresholds)` → `DiffComputationResult`
 
-- [ ] **Step 1: Write failing unit tests `SpanDiagnosticAnalyzerTest.java` and `RegressionDiffEngineTest.java`**
+- [x] **Step 1: Write failing unit tests `SpanDiagnosticAnalyzerTest.java` and `RegressionDiffEngineTest.java`**
 
 `SpanDiagnosticAnalyzerTest` cases to pin:
 1. Identifies `FIRST_FAILED_ASSERTION` prioritizing assertions that passed in Base and failed in Candidate (`json_valid`), setting `primaryStep = "EVALUATOR"` when no execution error occurred.
@@ -388,23 +388,23 @@ git push origin feat/m4-evaluator-diff
 6. **Alignment & Fairness**: `BASE_ONLY` and `CANDIDATE_ONLY` are separated and excluded from regression counts; `ALIGNED` with mismatched `caseHash` sets `fairComparison=false`, increments `unfairCases`, while still computing deltas & diagnostics.
 7. **Per-evaluator breakdown delta**: merges Base and Candidate `EvaluatorBreakdownRow` lists cleanly even when an evaluator type exists only on one side.
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test -Dtest=SpanDiagnosticAnalyzerTest,RegressionDiffEngineTest`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement `DiffThresholds`, `SpanDiagnosticAnalyzer`, and `RegressionDiffEngine`**
+- [x] **Step 3: Implement `DiffThresholds`, `SpanDiagnosticAnalyzer`, and `RegressionDiffEngine`**
 
 Key design notes:
 - Keep `SpanDiagnosticAnalyzer` and `RegressionDiffEngine` pure Spring `@Component` services with zero DB dependencies — fast to unit-test in milliseconds and crystal-clear to explain in interviews.
 - In `SpanDiagnosticAnalyzer`, compare leaf operational spans (`PROMPT_RENDER`, `TEMPLATE_RENDER`, `LLM_CALL`, `HTTP_CALL`, `RETRIEVAL`, `EVALUATOR`) from the latest attempt (or sum across attempts if retries occurred, noting retry count separately). Sort clues deterministically by severity (`HIGH` → `MEDIUM` → `INFO`) then stable code order.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test -Dtest=SpanDiagnosticAnalyzerTest,RegressionDiffEngineTest`
 Expected: PASS.
 
-- [ ] **Step 5: Commit and push**
+- [x] **Step 5: Commit and push**
 
 ```bash
 git add backend/src/
