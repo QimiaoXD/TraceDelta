@@ -1,0 +1,52 @@
+package io.tracedelta.report;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+public record DiffReportDetailView(
+        Long id,
+        String name,
+        Long baseRunId,
+        Long candidateRunId,
+        String baseRunNameSnapshot,
+        String candidateRunNameSnapshot,
+        String baseDatasetSnapshot,
+        String candidateDatasetSnapshot,
+        String baseModelSnapshot,
+        String candidateModelSnapshot,
+        Boolean baseTraceIncomplete,
+        Boolean candidateTraceIncomplete,
+        DiffThresholds thresholds,
+        Integer alignedCases,
+        Integer fairAlignedCases,
+        Integer unfairCases,
+        Integer baseOnlyCases,
+        Integer candidateOnlyCases,
+        Integer functionalRegressions,
+        Integer functionalImprovements,
+        Integer qualityRegressions,
+        Integer qualityImprovements,
+        Integer performanceRegressions,
+        Integer costRegressions,
+        Integer reliabilityRegressions,
+        Integer reliabilityImprovements,
+        BigDecimal basePassRate,
+        BigDecimal candidatePassRate,
+        BigDecimal passRateDelta,
+        BigDecimal baseAvgQualityScore,
+        BigDecimal candidateAvgQualityScore,
+        BigDecimal avgQualityScoreDelta,
+        Long baseAvgLatencyMs,
+        Long candidateAvgLatencyMs,
+        Long baseP95LatencyMs,
+        Long candidateP95LatencyMs,
+        Long baseTotalTokens,
+        Long candidateTotalTokens,
+        BigDecimal baseTotalCostUsd,
+        BigDecimal candidateTotalCostUsd,
+        BigDecimal baseExecFailureRate,
+        BigDecimal candidateExecFailureRate,
+        List<EvaluatorDeltaView> evaluatorDeltas,
+        LocalDateTime createdAt) {
+}

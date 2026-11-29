@@ -435,7 +435,7 @@ git push origin feat/m4-evaluator-diff
   - `GET /api/diffs/{id}/cases?dimension=&onlyRegressed=&alignment=&fairOnly=&q=` → `ApiResponse<List<DiffCaseView>>`
   - `DELETE /api/diffs/{id}` → `ApiResponse<Void>`
 
-- [ ] **Step 1: Write failing integration test `DiffControllerIntegrationTest.java`**
+- [x] **Step 1: Write failing integration test `DiffControllerIntegrationTest.java`**
 
 Test cases to pin (SpringBootTest + MockMvc + H2 + JWT auth):
 1. End-to-end controlled regression test (`mock-good` vs `mock-sloppy` on same dataset v1):
@@ -454,23 +454,23 @@ Test cases to pin (SpringBootTest + MockMvc + H2 + JWT auth):
    - `DELETE /api/diffs/{id}` deletes report + cases cleanly.
    - `DELETE /api/runs/{baseRunId}` also removes dependent `eval_diff_report` and `eval_diff_case` rows transactionally.
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test -Dtest=DiffControllerIntegrationTest`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement `DiffService`, `DiffController`, DTOs, and update `EvalRunService.deleteRun`**
+- [x] **Step 3: Implement `DiffService`, `DiffController`, DTOs, and update `EvalRunService.deleteRun`**
 
 Key implementation details:
 - In `DiffService.createDiff`: load Base & Candidate runs, validate both exist, differ, and `EvalRunStatus.valueOf(status).isTerminal()`. Load results, scores (grouped by `evalResultId`), spans (grouped by `evalResultId`), and evaluator breakdown rows in 2–4 bulk queries (no N+1!). Run `RegressionDiffEngine.compute(...)`, persist `EvalDiffReportEntity` + all `EvalDiffCaseEntity` rows inside `transactionTemplate`.
 - In `EvalRunService.deleteRun(runId)`: inside the existing transaction, call `diffCaseMapper.deleteByRunId(runId)` and `diffReportMapper.deleteByRunId(runId)` alongside `evalScoreMapper.deleteByRunId(runId)` and `traceSpanMapper.deleteByRunId(runId)`.
 
-- [ ] **Step 4: Run full backend test suite**
+- [x] **Step 4: Run full backend test suite**
 
 Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH" /opt/homebrew/bin/mvn -f backend/pom.xml test`
 Expected: PASS (100% of backend tests).
 
-- [ ] **Step 5: Commit and push**
+- [x] **Step 5: Commit and push**
 
 ```bash
 git add backend/src/

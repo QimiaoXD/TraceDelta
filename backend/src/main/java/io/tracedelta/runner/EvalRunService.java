@@ -18,6 +18,8 @@ import io.tracedelta.evaluator.EvaluatorBreakdownView;
 import io.tracedelta.provider.ProviderConfigEntity;
 import io.tracedelta.provider.ProviderService;
 import io.tracedelta.provider.ProviderType;
+import io.tracedelta.report.EvalDiffCaseMapper;
+import io.tracedelta.report.EvalDiffReportMapper;
 import io.tracedelta.target.CaseSnapshot;
 import io.tracedelta.target.TargetConfigSnapshot;
 import io.tracedelta.target.TargetRegistry;
@@ -41,6 +43,8 @@ public class EvalRunService {
     private final EvalAttemptMapper attemptMapper;
     private final TraceSpanMapper traceSpanMapper;
     private final EvalScoreMapper evalScoreMapper;
+    private final EvalDiffCaseMapper diffCaseMapper;
+    private final EvalDiffReportMapper diffReportMapper;
     private final DatasetMapper datasetMapper;
     private final DatasetVersionMapper versionMapper;
     private final DatasetCaseMapper caseMapper;
@@ -58,6 +62,8 @@ public class EvalRunService {
             EvalAttemptMapper attemptMapper,
             TraceSpanMapper traceSpanMapper,
             EvalScoreMapper evalScoreMapper,
+            EvalDiffCaseMapper diffCaseMapper,
+            EvalDiffReportMapper diffReportMapper,
             DatasetMapper datasetMapper,
             DatasetVersionMapper versionMapper,
             DatasetCaseMapper caseMapper,
@@ -73,6 +79,8 @@ public class EvalRunService {
         this.attemptMapper = attemptMapper;
         this.traceSpanMapper = traceSpanMapper;
         this.evalScoreMapper = evalScoreMapper;
+        this.diffCaseMapper = diffCaseMapper;
+        this.diffReportMapper = diffReportMapper;
         this.datasetMapper = datasetMapper;
         this.versionMapper = versionMapper;
         this.caseMapper = caseMapper;
@@ -379,6 +387,8 @@ public class EvalRunService {
                         ErrorCode.INVALID_STATE,
                         "运行中的评测任务无法直接删除，请先取消并等待其进入终态: " + current.name());
             }
+            diffCaseMapper.deleteByRunId(runId);
+            diffReportMapper.deleteByRunId(runId);
             traceSpanMapper.deleteByRunId(runId);
             evalScoreMapper.deleteByRunId(runId);
             attemptMapper.delete(new LambdaQueryWrapper<EvalAttemptEntity>()

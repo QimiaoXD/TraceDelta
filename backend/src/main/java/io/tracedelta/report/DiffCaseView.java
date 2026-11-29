@@ -1,0 +1,45 @@
+package io.tracedelta.report;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+public record DiffCaseView(
+        Long id,
+        Long diffId,
+        String caseKey,
+        String alignmentStatus,
+        Boolean fairComparison,
+        Long baseResultId,
+        Long candidateResultId,
+        String baseTraceId,
+        String candidateTraceId,
+        String baseCaseHash,
+        String candidateCaseHash,
+        String baseStatus,
+        String candidateStatus,
+        String baseScoreConclusion,
+        String candidateScoreConclusion,
+        BigDecimal baseQualityScore,
+        BigDecimal candidateQualityScore,
+        BigDecimal qualityDelta,
+        Long baseLatencyMs,
+        Long candidateLatencyMs,
+        BigDecimal latencyRatio,
+        Integer baseTokens,
+        Integer candidateTokens,
+        BigDecimal tokenRatio,
+        BigDecimal baseCostUsd,
+        BigDecimal candidateCostUsd,
+        BigDecimal costRatio,
+        Boolean functionalRegressed,
+        Boolean functionalImproved,
+        Boolean qualityRegressed,
+        Boolean qualityImproved,
+        Boolean performanceRegressed,
+        Boolean costRegressed,
+        Boolean reliabilityRegressed,
+        Boolean reliabilityImproved,
+        Boolean anyRegressed,
+        List<String> regressedDimensions,
+        CaseDiagnostics diagnostics) {
+}
