@@ -322,6 +322,174 @@ public class EvalRunService {
         return EvalRunDetailView.fromEntity(created);
     }
 
+    public EvalRunDetailView createRescoreAndStart(Long sourceRunId, RescoreRunRequest request) {
+        if (request == null) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "重评请求不能为空");
+        }
+        EvalRunEntity sourceRun = getRunOrThrow(sourceRunId);
+        EvalRunStatus sourceStatus = EvalRunStatus.valueOf(sourceRun.getStatus());
+        if (!sourceStatus.isTerminal()) {
+            throw new BizException(
+                    ErrorCode.INVALID_STATE,
+                    "源评测任务尚未进入终态，无法发起 L2 离线重评: " + sourceStatus.name());
+        }
+
+        boolean ruleEvalEnabled = request.ruleEvalEnabled() == null || Boolean.TRUE.equals(request.ruleEvalEnabled());
+        boolean llmJudgeEnabled = Boolean.TRUE.equals(request.llmJudgeEnabled());
+        if (!ruleEvalEnabled && !llmJudgeEnabled) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "L2 离线重评至少需启用规则评分或 LLM-as-a-Judge 之一");
+        }
+
+        if (request.gateRuleId() != null) {
+            GateRuleEntity gateRule = gateRuleMapper.selectById(request.gateRuleId());
+            if (gateRule == null) {
+                throw new BizException(ErrorCode.NOT_FOUND, "门禁规则不存在: " + request.gateRuleId());
+            }
+            if (!GateScope.RUN.name().equals(gateRule.getScope())) {
+                throw new BizException(ErrorCode.VALIDATION_ERROR, "所选门禁规则作用域必须为 RUN");
+            }
+        }
+
+        int concurrency = request.concurrency() == null ? sourceRun.getConcurrency() : request.concurrency();
+        if (concurrency < 1 || concurrency > properties.getGlobalMaxConcurrency()) {
+            throw new BizException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "concurrency 必须在 1 到 " + properties.getGlobalMaxConcurrency() + " 之间");
+        }
+        double rateLimitPerSec = request.rateLimitPerSec() == null
+                ? sourceRun.getRateLimitPerSec()
+                : request.rateLimitPerSec();
+        if (rateLimitPerSec <= 0.0) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "rateLimitPerSec 必须大于 0");
+        }
+        int rateLimitBurst = request.rateLimitBurst() == null
+                ? sourceRun.getRateLimitBurst()
+                : request.rateLimitBurst();
+        if (rateLimitBurst < 1) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "rateLimitBurst 必须大于等于 1");
+        }
+        if (request.maxCostUsd() != null && request.maxCostUsd().signum() <= 0) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "maxCostUsd 必须大于 0");
+        }
+        if (request.maxTotalTokens() != null && request.maxTotalTokens() <= 0L) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "maxTotalTokens 必须大于 0");
+        }
+
+        EvaluationConfigSnapshot evalSnapshot = buildEvaluationConfigSnapshot(
+                ruleEvalEnabled,
+                llmJudgeEnabled,
+                request.judgeProviderId(),
+                request.judgeModel(),
+                request.judgePromptTemplate(),
+                request.judgePassMinRawScore());
+        String evaluatorConfigSnapshotJson = writeJson(evalSnapshot);
+
+        List<EvalResultEntity> sourceResults = resultMapper.selectList(
+                new LambdaQueryWrapper<EvalResultEntity>()
+                        .eq(EvalResultEntity::getRunId, sourceRunId)
+                        .orderByAsc(EvalResultEntity::getId));
+        if (sourceResults.isEmpty()) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "源评测任务不包含任何用例结果");
+        }
+
+        String rescoreName = isBlank(request.name())
+                ? "[L2重评] " + sourceRun.getName()
+                : request.name().trim();
+
+        EvalRunEntity created = transactionTemplate.execute(status -> {
+            LocalDateTime now = LocalDateTime.now();
+            EvalRunEntity run = new EvalRunEntity();
+            run.setName(rescoreName);
+            run.setRunType(EvalRunType.RESCORE.name());
+            run.setSourceRunId(sourceRun.getId());
+            run.setStatus(EvalRunStatus.PENDING.name());
+            run.setDatasetId(sourceRun.getDatasetId());
+            run.setDatasetVersionId(sourceRun.getDatasetVersionId());
+            run.setDatasetNameSnapshot(sourceRun.getDatasetNameSnapshot());
+            run.setDatasetVersionNo(sourceRun.getDatasetVersionNo());
+            run.setTargetType(sourceRun.getTargetType());
+            run.setProviderId(sourceRun.getProviderId());
+            run.setHttpTargetId(sourceRun.getHttpTargetId());
+            run.setRagCorpusId(sourceRun.getRagCorpusId());
+            run.setProviderNameSnapshot(sourceRun.getProviderNameSnapshot());
+            run.setModelSnapshot(sourceRun.getModelSnapshot());
+            run.setTargetConfigSnapshotJson(sourceRun.getTargetConfigSnapshotJson());
+            run.setConcurrency(concurrency);
+            run.setMaxAttempts(1);
+            run.setRequestTimeoutMs(sourceRun.getRequestTimeoutMs());
+            run.setRateLimitPerSec(rateLimitPerSec);
+            run.setRateLimitBurst(rateLimitBurst);
+            run.setMaxCostUsd(request.maxCostUsd());
+            run.setMaxTotalTokens(request.maxTotalTokens());
+            run.setRetryBaseDelayMs(sourceRun.getRetryBaseDelayMs());
+            run.setRetryMaxDelayMs(sourceRun.getRetryMaxDelayMs());
+            run.setTotalCases(sourceResults.size());
+            run.setCompletedCases(0);
+            run.setSucceededCases(0);
+            run.setFailedCases(0);
+            run.setSkippedCases(0);
+            run.setTotalInputTokens(0L);
+            run.setTotalOutputTokens(0L);
+            run.setTotalCostUsd(BigDecimal.ZERO);
+            run.setBudgetExceeded(false);
+            run.setInterruptedAttemptCount(0);
+            run.setRateLimitDegraded(false);
+            run.setCancelRequested(false);
+            run.setTraceIncomplete(false);
+            run.setTraceDroppedCount(0);
+            run.setRuleEvalEnabled(ruleEvalEnabled);
+            run.setLlmJudgeEnabled(llmJudgeEnabled);
+            run.setGateRuleId(request.gateRuleId());
+            run.setEvaluatorConfigSnapshotJson(evaluatorConfigSnapshotJson);
+            run.setScoredCases(0);
+            run.setPassedCases(0);
+            run.setScoreFailedCases(0);
+            run.setUnscoredCases(0);
+            run.setCreatedAt(now);
+            run.setUpdatedAt(now);
+            runMapper.insert(run);
+
+            for (EvalResultEntity src : sourceResults) {
+                EvalResultEntity copy = new EvalResultEntity();
+                copy.setRunId(run.getId());
+                copy.setDatasetCaseId(src.getDatasetCaseId());
+                copy.setCaseKey(src.getCaseKey());
+                copy.setCaseHash(src.getCaseHash());
+                copy.setCaseSnapshotJson(src.getCaseSnapshotJson());
+                copy.setTraceId(TraceIdGenerator.newTraceId());
+                copy.setOutputText(src.getOutputText());
+                copy.setLatencyMs(src.getLatencyMs());
+                copy.setTtftMs(src.getTtftMs());
+                copy.setInputTokens(0);
+                copy.setOutputTokens(0);
+                copy.setEstimatedCostUsd(BigDecimal.ZERO);
+                copy.setScoreConclusion(EvalScoreConclusion.UNSCORED.name());
+                copy.setAssertionTotal(0);
+                copy.setAssertionPassed(0);
+                copy.setAttemptCount(0);
+                copy.setHasInterruptedUnknown(false);
+                copy.setVersion(0);
+                copy.setCreatedAt(now);
+                copy.setUpdatedAt(now);
+
+                if (EvalResultStatus.EXEC_SUCCEEDED.name().equals(src.getStatus())) {
+                    copy.setStatus(EvalResultStatus.PENDING.name());
+                } else {
+                    // Carry over terminal non-succeeded rows as-is without calling target
+                    copy.setStatus(src.getStatus());
+                    copy.setErrorType(src.getErrorType());
+                    copy.setErrorMessage(src.getErrorMessage());
+                    copy.setFinishedAt(now);
+                }
+                resultMapper.insert(copy);
+            }
+            return run;
+        });
+
+        runExecutor.submitRun(created.getId());
+        return EvalRunDetailView.fromEntity(created);
+    }
+
     public List<EvalRunSummaryView> listRuns(EvalRunStatus statusFilter) {
         LambdaQueryWrapper<EvalRunEntity> query = new LambdaQueryWrapper<EvalRunEntity>()
                 .orderByDesc(EvalRunEntity::getId);

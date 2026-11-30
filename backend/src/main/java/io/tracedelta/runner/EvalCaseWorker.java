@@ -216,6 +216,84 @@ public class EvalCaseWorker {
         return true;
     }
 
+    /**
+     * L2 Offline Rescore: reuses frozen historical output_text from sourceRun and runs ONLY
+     * configured evaluators (rules and/or LLM Judge) with ZERO target API calls.
+     */
+    public boolean rescoreCase(
+            EvalRunEntity run,
+            EvalResultEntity pendingResult,
+            RunControlHandle handle) {
+        if (handle.isStopDispatching()) {
+            return false;
+        }
+        LocalDateTime claimTime = LocalDateTime.now();
+        int claimed = resultMapper.claimPending(pendingResult.getId(), 1, claimTime);
+        if (claimed == 0) {
+            return false;
+        }
+        EvalResultEntity result = resultMapper.selectById(pendingResult.getId());
+        if (result == null) {
+            return false;
+        }
+        String traceId = ensureTraceId(result);
+        String caseRootSpanId = TraceIdGenerator.newSpanId();
+        long caseStartMs = System.currentTimeMillis();
+
+        CaseSnapshot caseSnapshot;
+        try {
+            caseSnapshot = objectMapper.readValue(result.getCaseSnapshotJson(), CaseSnapshot.class);
+        } catch (Exception ex) {
+            markResultFailed(result, "SNAPSHOT_CORRUPT", "Failed to parse frozen case snapshot: " + ex.getMessage());
+            emitCaseRootSpan(traceId, caseRootSpanId, run, result, caseStartMs, false, "SNAPSHOT_CORRUPT", ex.getMessage());
+            return true;
+        }
+
+        if (!concurrencyLimiter.acquireGlobalPermit(handle::isCancelRequested)) {
+            markInterruptedByCancel(result, false);
+            emitCaseRootSpan(traceId, caseRootSpanId, run, result, caseStartMs, false, "CANCELLED", "Cancelled waiting for global permit");
+            return true;
+        }
+        try {
+            long scoreStartMs = System.currentTimeMillis();
+            CaseScoreSummary scoreSummary = evaluationOrchestrator.evaluateAndPersist(
+                    run, result, caseSnapshot, result.getOutputText(), handle);
+            long scoreEndMs = Math.max(scoreStartMs, System.currentTimeMillis());
+
+            if (scoreSummary.judgeInputTokens() > 0 || scoreSummary.judgeOutputTokens() > 0
+                    || (scoreSummary.judgeCostUsd() != null && scoreSummary.judgeCostUsd().signum() > 0)) {
+                handle.budgetTracker().recordUsage(
+                        scoreSummary.judgeCostUsd(),
+                        scoreSummary.judgeInputTokens(),
+                        scoreSummary.judgeOutputTokens());
+            }
+
+            LocalDateTime now = LocalDateTime.now();
+            result.setStatus(EvalResultStatus.EXEC_SUCCEEDED.name());
+            result.setAttemptCount(0);
+            result.setScoreConclusion(scoreSummary.conclusion().name());
+            result.setQualityScore(scoreSummary.qualityScore());
+            result.setAssertionTotal(scoreSummary.totalAssertions());
+            result.setAssertionPassed(scoreSummary.passedAssertions());
+            result.setInputTokens(scoreSummary.judgeInputTokens());
+            result.setOutputTokens(scoreSummary.judgeOutputTokens());
+            result.setEstimatedCostUsd(scoreSummary.judgeCostUsd() == null ? BigDecimal.ZERO : scoreSummary.judgeCostUsd());
+            result.setErrorType(null);
+            result.setErrorMessage(null);
+            result.setFinishedAt(now);
+            result.setUpdatedAt(now);
+            resultMapper.updateById(result);
+
+            if (scoreSummary.totalAssertions() > 0) {
+                emitEvaluatorSpan(traceId, caseRootSpanId, run, result, 0, scoreStartMs, scoreEndMs, scoreSummary);
+            }
+            emitCaseRootSpan(traceId, caseRootSpanId, run, result, caseStartMs, true, null, null);
+            return true;
+        } finally {
+            concurrencyLimiter.releaseGlobalPermit();
+        }
+    }
+
     private void finalizeAttempt(EvalAttemptEntity attempt, LlmResponse response) {
         if (attempt == null) {
             return;

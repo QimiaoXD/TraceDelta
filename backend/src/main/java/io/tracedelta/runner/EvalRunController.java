@@ -29,6 +29,13 @@ public class EvalRunController {
         return ApiResponse.ok(evalRunService.createAndStart(request));
     }
 
+    @PostMapping("/{id}/rescore")
+    public ApiResponse<EvalRunDetailView> rescore(
+            @PathVariable Long id,
+            @RequestBody RescoreRunRequest request) {
+        return ApiResponse.ok(evalRunService.createRescoreAndStart(id, request));
+    }
+
     @GetMapping
     public ApiResponse<List<EvalRunSummaryView>> list(
             @RequestParam(required = false) EvalRunStatus status) {
