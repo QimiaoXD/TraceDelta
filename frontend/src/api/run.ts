@@ -28,6 +28,7 @@ export interface EvalRunSummary {
   id: number
   name: string
   runType: string
+  sourceRunId: number | null
   status: EvalRunStatus
   statusReason: string | null
   datasetId: number
@@ -36,6 +37,7 @@ export interface EvalRunSummary {
   targetType: string
   providerId: number | null
   httpTargetId: number | null
+  ragCorpusId: number | null
   providerNameSnapshot: string
   modelSnapshot: string
   concurrency: number
@@ -57,6 +59,8 @@ export interface EvalRunSummary {
   traceIncomplete: boolean
   traceDroppedCount: number
   ruleEvalEnabled: boolean
+  llmJudgeEnabled: boolean
+  gateRuleId: number | null
   scoredCases: number
   passedCases: number
   scoreFailedCases: number
@@ -154,7 +158,7 @@ export interface CreateEvalRunPayload {
   name?: string
   datasetId: number
   datasetVersionNo: number
-  targetType?: 'PROMPT' | 'HTTP'
+  targetType?: 'PROMPT' | 'HTTP' | 'RAG'
   providerId?: number | null
   httpTargetId?: number | null
   model?: string
@@ -168,6 +172,49 @@ export interface CreateEvalRunPayload {
   maxCostUsd?: number | null
   maxTotalTokens?: number | null
   ruleEvalEnabled?: boolean
+  llmJudgeEnabled?: boolean
+  judgeProviderId?: number | null
+  judgeModel?: string
+  judgePromptTemplate?: string
+  judgePassMinRawScore?: number
+  gateRuleId?: number | null
+  ragCorpusId?: number | null
+  ragRetrievalMode?: 'BM25' | 'VECTOR' | 'HYBRID'
+  ragTopK?: number
+  ragHybridAlpha?: number
+  ragEmbeddingProviderId?: number | null
+  ragEmbeddingModel?: string
+}
+
+export interface RescoreRunPayload {
+  name?: string
+  ruleEvalEnabled?: boolean
+  llmJudgeEnabled?: boolean
+  judgeProviderId?: number | null
+  judgeModel?: string
+  judgePromptTemplate?: string
+  judgePassMinRawScore?: number
+  concurrency?: number
+  rateLimitPerSec?: number
+  rateLimitBurst?: number
+  maxCostUsd?: number | null
+  maxTotalTokens?: number | null
+  gateRuleId?: number | null
+}
+
+export interface RagRunMetrics {
+  runId: number
+  corpusId: number | null
+  corpusName: string | null
+  retrievalMode: string | null
+  topK: number | null
+  hybridAlpha: number | null
+  totalRetrievalSpans: number
+  evaluatedCases: number
+  hitRateAtK: number | null
+  avgRecallAtK: number | null
+  mrr: number | null
+  avgRetrievalLatencyMs: number | null
 }
 
 export function isActiveRunStatus(status: EvalRunStatus): boolean {
@@ -183,6 +230,16 @@ export async function listRunsApi(status?: EvalRunStatus): Promise<EvalRunSummar
 
 export async function createRunApi(payload: CreateEvalRunPayload): Promise<EvalRunDetail> {
   const { data } = await http.post<ApiResponse<EvalRunDetail>>('/runs', payload)
+  return data.data
+}
+
+export async function rescoreRunApi(sourceRunId: number, payload: RescoreRunPayload): Promise<EvalRunDetail> {
+  const { data } = await http.post<ApiResponse<EvalRunDetail>>(`/runs/${sourceRunId}/rescore`, payload)
+  return data.data
+}
+
+export async function getRunRagMetricsApi(runId: number): Promise<RagRunMetrics> {
+  const { data } = await http.get<ApiResponse<RagRunMetrics>>(`/runs/${runId}/rag-metrics`)
   return data.data
 }
 

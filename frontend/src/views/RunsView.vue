@@ -42,11 +42,15 @@ const datasetSelectRef = ref<{ focus?: () => void } | null>(null)
 
 const form = reactive({
   name: '',
-  targetType: 'PROMPT' as 'PROMPT' | 'HTTP',
+  targetType: 'PROMPT' as 'PROMPT' | 'HTTP' | 'RAG',
   datasetId: null as number | null,
   datasetVersionNo: null as number | null,
   providerId: null as number | null,
   httpTargetId: null as number | null,
+  ragCorpusId: null as number | null,
+  ragRetrievalMode: 'HYBRID' as 'BM25' | 'VECTOR' | 'HYBRID',
+  ragTopK: 3,
+  ragHybridAlpha: 0.5,
   model: '',
   systemPrompt: '',
   userPromptTemplate: '{{question}}',
@@ -58,7 +62,15 @@ const form = reactive({
   maxCostUsd: '' as string,
   maxTotalTokens: '' as string,
   ruleEvalEnabled: true,
+  llmJudgeEnabled: false,
+  judgeProviderId: null as number | null,
+  judgeModel: '',
+  judgePassMinRawScore: 4,
+  judgePromptTemplate: '',
+  gateRuleId: null as number | null,
 })
+
+const runGateRules = computed(() => store.gateRules.filter((r) => r.scope === 'RUN'))
 
 const hasActiveRun = computed(() => runs.value.some((r) => isActiveRunStatus(r.status)))
 
@@ -181,25 +193,41 @@ async function openCreateDialog() {
   form.maxCostUsd = ''
   form.maxTotalTokens = ''
   form.ruleEvalEnabled = true
+  form.llmJudgeEnabled = false
+  form.judgeProviderId = null
+  form.judgeModel = ''
+  form.judgePassMinRawScore = 4
+  form.judgePromptTemplate = ''
+  form.gateRuleId = null
+  form.ragCorpusId = null
+  form.ragRetrievalMode = 'HYBRID'
+  form.ragTopK = 3
+  form.ragHybridAlpha = 0.5
   dialogVisible.value = true
 
   try {
-    const [dsList, provList, httpList] = await Promise.all([
+    const [dsList, provList, httpList, ragList] = await Promise.all([
       store.fetchDatasets(),
       store.fetchProviders(),
       store.fetchHttpTargets(),
+      store.fetchRagCorpora(),
+      store.fetchGateRules(),
     ])
     if (dsList.length > 0) {
       form.datasetId = dsList[0].id
     }
     if (provList.length > 0) {
       form.providerId = provList[0].id
+      form.judgeProviderId = provList[0].id
     }
     if (httpList.length > 0) {
       form.httpTargetId = httpList[0].id
     }
+    if (ragList.length > 0) {
+      form.ragCorpusId = ragList[0].id
+    }
   } catch {
-    formError.value = '加载数据集、模型渠道或外部接口失败，请刷新后重试'
+    formError.value = '加载数据集、模型渠道、外部接口或 RAG 知识库失败，请刷新后重试'
   }
 }
 
@@ -243,14 +271,26 @@ async function handleCreate() {
     formAlertRef.value?.focus()
     return
   }
-  if (form.targetType === 'PROMPT' && !form.providerId) {
+  if ((form.targetType === 'PROMPT' || form.targetType === 'RAG') && !form.providerId) {
     formError.value = '请选择模型渠道'
+    await nextTick()
+    formAlertRef.value?.focus()
+    return
+  }
+  if (form.targetType === 'RAG' && !form.ragCorpusId) {
+    formError.value = '请选择 RAG 知识库（可先在「RAG 靶场」一键加载内置中文知识库）'
     await nextTick()
     formAlertRef.value?.focus()
     return
   }
   if (form.targetType === 'HTTP' && !form.httpTargetId) {
     formError.value = '请选择外部 HTTP 接口目标（可先在「外部接口」页面创建）'
+    await nextTick()
+    formAlertRef.value?.focus()
+    return
+  }
+  if (form.llmJudgeEnabled && !form.judgeProviderId) {
+    formError.value = '启用 LLM-as-a-Judge 必须选择裁判模型渠道'
     await nextTick()
     formAlertRef.value?.focus()
     return
@@ -301,12 +341,20 @@ async function handleCreate() {
     datasetId: form.datasetId,
     datasetVersionNo: form.datasetVersionNo,
     targetType: form.targetType,
-    providerId: form.targetType === 'PROMPT' ? form.providerId : null,
+    providerId: form.targetType === 'HTTP' ? null : form.providerId,
     httpTargetId: form.targetType === 'HTTP' ? form.httpTargetId : null,
-    model: form.targetType === 'PROMPT' ? form.model.trim() || undefined : undefined,
-    systemPrompt: form.targetType === 'PROMPT' ? form.systemPrompt.trim() || undefined : undefined,
+    model: form.targetType === 'HTTP' ? undefined : form.model.trim() || undefined,
+    systemPrompt: form.targetType === 'HTTP' ? undefined : form.systemPrompt.trim() || undefined,
     userPromptTemplate:
-      form.targetType === 'PROMPT' ? form.userPromptTemplate.trim() || '{{question}}' : undefined,
+      form.targetType === 'PROMPT'
+        ? form.userPromptTemplate.trim() || '{{question}}'
+        : form.targetType === 'RAG'
+          ? form.userPromptTemplate.trim() || undefined
+          : undefined,
+    ragCorpusId: form.targetType === 'RAG' ? form.ragCorpusId : null,
+    ragRetrievalMode: form.targetType === 'RAG' ? form.ragRetrievalMode : undefined,
+    ragTopK: form.targetType === 'RAG' ? form.ragTopK : undefined,
+    ragHybridAlpha: form.targetType === 'RAG' ? form.ragHybridAlpha : undefined,
     concurrency: form.concurrency,
     maxAttempts: form.maxAttempts,
     requestTimeoutMs: form.requestTimeoutMs,
@@ -315,6 +363,12 @@ async function handleCreate() {
     maxCostUsd: parsedMaxCost,
     maxTotalTokens: parsedMaxTokens,
     ruleEvalEnabled: form.ruleEvalEnabled,
+    llmJudgeEnabled: form.llmJudgeEnabled,
+    judgeProviderId: form.llmJudgeEnabled ? form.judgeProviderId : null,
+    judgeModel: form.llmJudgeEnabled ? form.judgeModel.trim() || undefined : undefined,
+    judgePassMinRawScore: form.llmJudgeEnabled ? form.judgePassMinRawScore : undefined,
+    judgePromptTemplate: form.llmJudgeEnabled ? form.judgePromptTemplate.trim() || undefined : undefined,
+    gateRuleId: form.gateRuleId,
   }
 
   submitting.value = true
@@ -503,6 +557,8 @@ onBeforeUnmount(() => {
               </router-link>
               <div class="table-subtext mono">
                 <span class="micro-badge" style="margin-right: 6px">{{ run.targetType }}</span>
+                <span v-if="run.runType === 'RESCORE'" class="micro-badge" style="margin-right: 6px">L2 RESCORE</span>
+                <span v-if="run.llmJudgeEnabled" class="micro-badge" style="margin-right: 6px">LLM Judge</span>
                 {{ run.datasetNameSnapshot }} v{{ run.datasetVersionNo }} · {{ run.providerNameSnapshot }} / {{ run.modelSnapshot }}
               </div>
               <div v-if="run.budgetExceeded || run.interruptedAttemptCount > 0 || run.rateLimitDegraded || run.traceIncomplete" class="flag-row">
@@ -623,7 +679,16 @@ onBeforeUnmount(() => {
               :aria-pressed="form.targetType === 'PROMPT'"
               @click="form.targetType = 'PROMPT'"
             >
-              Prompt 目标（模型渠道）
+              Prompt 目标
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              :class="{ 'is-active': form.targetType === 'RAG' }"
+              :aria-pressed="form.targetType === 'RAG'"
+              @click="form.targetType = 'RAG'"
+            >
+              中文 RAG 靶场
             </button>
             <button
               type="button"
@@ -632,7 +697,7 @@ onBeforeUnmount(() => {
               :aria-pressed="form.targetType === 'HTTP'"
               @click="form.targetType = 'HTTP'"
             >
-              HTTP 目标（外部接口）
+              HTTP 外部接口
             </button>
           </div>
         </el-form-item>
@@ -671,8 +736,8 @@ onBeforeUnmount(() => {
           </el-form-item>
         </div>
 
-        <div v-if="form.targetType === 'PROMPT'" class="form-grid-2">
-          <el-form-item label="模型渠道" required>
+        <div v-if="form.targetType === 'PROMPT' || form.targetType === 'RAG'" class="form-grid-2">
+          <el-form-item :label="form.targetType === 'RAG' ? '生成模型渠道' : '模型渠道'" required>
             <el-select v-model="form.providerId" placeholder="选择渠道" style="width: 100%">
               <el-option
                 v-for="p in store.providers"
@@ -688,7 +753,37 @@ onBeforeUnmount(() => {
           </el-form-item>
         </div>
 
-        <el-form-item v-else label="外部 HTTP 接口目标（已启用 SSRF 防护与独立限流桶）" required>
+        <template v-if="form.targetType === 'RAG'">
+          <div class="form-grid-2">
+            <el-form-item label="RAG 知识库" required>
+              <el-select v-model="form.ragCorpusId" placeholder="选择知识库" style="width: 100%">
+                <el-option
+                  v-for="c in store.ragCorpora"
+                  :key="c.id"
+                  :label="`${c.name}（${c.documentCount} 篇 / ${c.chunkCount} 块）`"
+                  :value="c.id"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="检索策略">
+              <el-select v-model="form.ragRetrievalMode" style="width: 100%">
+                <el-option label="HYBRID（BM25 + 向量混合）" value="HYBRID" />
+                <el-option label="BM25（中文字符 Bigram）" value="BM25" />
+                <el-option label="VECTOR（余弦相似度）" value="VECTOR" />
+              </el-select>
+            </el-form-item>
+          </div>
+          <div class="form-grid-2">
+            <el-form-item label="Top-K (1–20)">
+              <el-input-number v-model="form.ragTopK" :min="1" :max="20" style="width: 100%" />
+            </el-form-item>
+            <el-form-item v-if="form.ragRetrievalMode === 'HYBRID'" label="向量融合权重 α (0–1)">
+              <el-input-number v-model="form.ragHybridAlpha" :min="0" :max="1" :step="0.1" style="width: 100%" />
+            </el-form-item>
+          </div>
+        </template>
+
+        <el-form-item v-if="form.targetType === 'HTTP'" label="外部 HTTP 接口目标（已启用 SSRF 防护与独立限流桶）" required>
           <el-select
             v-model="form.httpTargetId"
             placeholder="选择外部接口目标"
@@ -735,9 +830,55 @@ onBeforeUnmount(() => {
           <div class="switch-row">
             <el-switch v-model="form.ruleEvalEnabled" />
             <span class="switch-label">
-              {{ form.ruleEvalEnabled ? '开启：按用例冻结断言自动评分（AND 通过口径 + 均值质量分）' : '关闭：仅记录目标输出与耗时，所有用例标记为未评分' }}
+              {{ form.ruleEvalEnabled ? '开启：按用例冻结断言自动评分（AND 通过口径 + 均值质量分）' : '关闭：不执行规则断言' }}
             </span>
           </div>
+        </el-form-item>
+
+        <el-form-item label="LLM-as-a-Judge 裁判评分（共享 Provider 令牌桶限流 + 边界标签防注入）">
+          <div class="switch-row">
+            <el-switch v-model="form.llmJudgeEnabled" />
+            <span class="switch-label">
+              {{ form.llmJudgeEnabled ? '开启：1–5 分归一化 (s-1)/4，与规则断言联合 AND 判定' : '关闭' }}
+            </span>
+          </div>
+        </el-form-item>
+
+        <div v-if="form.llmJudgeEnabled" class="advanced-box" style="margin-bottom: 12px">
+          <div class="form-grid-2">
+            <el-form-item label="裁判模型渠道" required>
+              <el-select v-model="form.judgeProviderId" placeholder="选择裁判渠道" style="width: 100%">
+                <el-option
+                  v-for="p in store.providers"
+                  :key="p.id"
+                  :label="`${p.name} (${p.providerType === 'MOCK' ? 'Mock' : 'OpenAI 兼容'})`"
+                  :value="p.id"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="通过门槛（1–5 整数分，默认 ≥ 4/5）">
+              <el-input-number v-model="form.judgePassMinRawScore" :min="1" :max="5" style="width: 100%" />
+            </el-form-item>
+          </div>
+          <el-form-item label="自定义评分标准（可选，系统已自动包裹防注入边界标签）">
+            <el-input
+              v-model="form.judgePromptTemplate"
+              type="textarea"
+              :rows="2"
+              placeholder="留空使用默认准确性/完整性/相关性 1–5 分评分标准"
+            />
+          </el-form-item>
+        </div>
+
+        <el-form-item v-if="runGateRules.length > 0" label="完成后自动执行质量门禁（可选，RUN 级）">
+          <el-select v-model="form.gateRuleId" clearable placeholder="不自动触发（完成后也可手动执行）" style="width: 100%">
+            <el-option
+              v-for="g in runGateRules"
+              :key="g.id"
+              :label="`${g.name}（${g.conditions.length} 条条件）`"
+              :value="g.id"
+            />
+          </el-select>
         </el-form-item>
 
         <div class="advanced-toggle">

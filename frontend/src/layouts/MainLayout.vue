@@ -25,13 +25,17 @@ const navItems: NavItem[] = [
   { label: '数据集', to: '/datasets', icon: 'database' },
   { label: '模型渠道', to: '/providers', icon: 'cpu' },
   { label: '外部接口', to: '/http-targets', icon: 'globe' },
+  { label: 'RAG 靶场', to: '/rag-corpora', icon: 'layers' },
   { label: '评测任务', to: '/runs', icon: 'activity' },
   { label: '回归对比', to: '/diffs', icon: 'git-compare' },
+  { label: '质量门禁', to: '/gates', icon: 'shield-check' },
 ]
 
 const activePath = computed(() => {
   if (route.path.startsWith('/providers')) return '/providers'
   if (route.path.startsWith('/http-targets')) return '/http-targets'
+  if (route.path.startsWith('/rag-corpora')) return '/rag-corpora'
+  if (route.path.startsWith('/gates')) return '/gates'
   if (route.path.startsWith('/diffs')) return '/diffs'
   if (route.path.startsWith('/runs') || route.path.startsWith('/traces')) return '/runs'
   return '/datasets'
