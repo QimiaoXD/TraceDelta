@@ -3,10 +3,9 @@
 > Automated regression testing, quality gate, and execution-trace diagnosis for LLM / RAG applications.  
 > 面向 Java 企业级 AI 应用的轻量化、可恢复、可复现、可追溯自动化质量保障平台。
 
-**当前进度：M1–M4（全部 P0 核心闭环）已完成并合入 `main`**（后端 188 个单元测试、Flyway 数据库迁移至 `V6`，Vue 3 控制台同步交付）。  
-**下一阶段：M5（P1：Quality Gate 质量门禁、L2 离线重评、内置中文 RAG 靶场、LLM-as-a-Judge 与毕业论文 E1–E4 对照实测准备）** 实现计划已定稿，即将于 `feat/m5-gate-rag-judge` 分支按 TDD 推进。
+**当前进度：M1–M5（全部 P0 + P1 核心闭环）已完成**（后端 206 个常规单元测试 + 4 组 E1–E4 可复现毕业论文基准实验、Flyway 数据库迁移至 `V7`，Vue 3 控制台全模块同步交付）。
 
-> **诚实声明**：吞吐量、延迟对比、故障恢复时长及真实模型评估数据将在 M5 完成 E1–E4 对照实测后如实补充；当前文档不包含任何预设或编造的性能指标。
+> **诚实声明**：仓库内置了可一键复现的毕业论文 E1–E4 基准套件（见 [docs/experiments/README.md](docs/experiments/README.md)），但文档中绝不预填或编造任何性能、吞吐或真实模型质量数字；论文与简历中的最终数字均需在目标机器上执行实测并记录硬件/JVM 元数据后如实引用。
 
 ---
 
@@ -18,11 +17,11 @@ TraceDelta 将大模型质量验证做成可复现、可追溯的工程闭环：
 
 ```text
 不可变数据集版本（SHA-256 case_hash）
-  → 高并发批量评测（虚拟线程 · 三级限流 · 断点恢复 · 预算熔断）
-  → 执行链路追踪（OTel 风格 Trace/Span · 有界异步写入 · 自动脱敏）
-  → 可插拔多维评分（规则断言 + 数值质量分；M5 接入 LLM-as-a-Judge 与 L2 重评）
-  → 五维 Regression Diff（功能/质量/性能/成本/可靠性 + 公平性校验 + 规则化 Span 诊断）
-  → 质量门禁放行判定（M5）与 Trace 瀑布图一键回放
+  → 高并发批量评测（虚拟线程 · 三级限流 · 断点恢复 · 预算熔断 · Prompt / HTTP / 中文 RAG 目标）
+  → 执行链路追踪（OTel 风格 Trace/Span · RETRIEVAL/LLM/HTTP/EVALUATOR · 有界异步写入 · 自动脱敏）
+  → 可插拔多维评分（6 种规则断言 + LLM-as-a-Judge + 零费用 L2 离线重评 RESCORE）
+  → 五维 Regression Diff（功能/质量/性能/成本/可靠性 + 公平性校验 + 含未命中文档的 Span 诊断）
+  → Fail-Closed 质量门禁放行判定（Run 级 / Diff 级 Quality Gate）与 Trace 瀑布图一键回放
 ```
 
 ---
@@ -50,16 +49,16 @@ TraceDelta 将大模型质量验证做成可复现、可追溯的工程闭环：
 backend/src/main/java/io/tracedelta/
 ├── auth/        # JWT 登录鉴权、种子管理员初始化、AES-GCM 密钥加密
 ├── dataset/     # 不可变数据集版本、JSON/JSONL/CSV 导入、SHA-256 case_hash
-├── provider/    # 模型渠道管理、AES-GCM 密钥掩码、OpenAI 兼容客户端、4 档确定性 Mock
-├── target/      # PromptTarget、带 SSRF 防护与加密请求头的 HttpTarget（M5 新增 RagTarget）
-├── runner/      # 虚拟线程调度器、三级并发/Redis Lua 令牌桶、EvalAttempt、崩溃恢复、预算熔断
+├── provider/    # 模型渠道管理、AES-GCM 密钥掩码、OpenAI 兼容客户端、4 档确定性 Mock（含 Judge & RAG 诚实拒答）
+├── target/      # PromptTarget、带 SSRF 防护与加密请求头的 HttpTarget、RagTarget 注册表
+├── runner/      # 虚拟线程调度器、三级并发/Redis Lua 令牌桶、EvalAttempt、崩溃恢复、预算熔断、L2 离线重评 RESCORE
 ├── trace/       # OTel 风格 Trace/Span、有界异步批量写入与背压计数、敏感凭证自动脱敏
-├── evaluator/   # 可插拔规则评分器注册表（6 种内置断言）、AND 通过口径与数值质量分（M5 新增 LLM Judge）
-├── report/      # 持久化五维 Regression Diff、case_hash 公平性校验、规则化 Span 诊断分析器
+├── evaluator/   # 可插拔规则评分器（6 种内置断言）+ LLM-as-a-Judge（1-5 归一化与防注入边界标签）
+├── report/      # 持久化五维 Regression Diff、case_hash 公平性校验、规则化 Span 诊断（含 RAG 未命中文档归因）
+├── gate/        # Run 级 / Diff 级 Fail-Closed 质量门禁引擎、自动触发监听与持久化 GateResult
+├── rag/         # 内置 24 篇中文技术语料库 + 20 题黄金测试集、纯 Java bigram BM25 / 向量 / 混合检索与 RagTarget
 └── common/      # 统一响应、异常体系、Jackson / MyBatis-Plus / 虚拟线程配置
 ```
-
-> M5 将新增 `gate/`（Quality Gate 规则与持久化 `GateResult`）与 `rag/`（内置中文技术知识库与纯 Java BM25/向量/混合检索）。
 
 ---
 
@@ -82,12 +81,13 @@ backend/src/main/java/io/tracedelta/
   - Flyway `V6`（`eval_score`、`eval_diff_report`、`eval_diff_case`）
   - 策略模式 `RuleAssertionEvaluator` 与 6 种内置断言（`json_valid`、`contains`、`not_contains`、`exact_match`、防 ReDoS 保护 `regex`、`json_path_equals`），统一 `[0,1]` 质量分与 AND 通过口径，写入 `EVALUATOR` Span
   - 持久化五维回归对比（功能/质量/性能/成本/可靠性）、`case_hash` 公平性校验与规则化 Span 诊断线索，一键跳转基准/候选 Trace 瀑布图
-- [ ] **M5 Quality Gate、L2 离线重评、中文 RAG 靶场、LLM-as-a-Judge 与 E1–E4 实测准备**（将在 `feat/m5-gate-rag-judge` 分支推进）
-  - Run 级 / Diff 级质量门禁与持久化 `GateResult`
-  - L2 离线重评（`RESCORE` Run 复用历史输出、零目标调用费用）
-  - 内置中文技术语料库、Java BM25（字符 bigram）+ 余弦相似度 + 混合检索、`RETRIEVAL` Span 与「未命中参考文档」诊断线索
-  - LLM-as-a-Judge（1–5 分归一化 `(s-1)/4`、边界标签防注入、共享 Provider 令牌桶限流）
-  - 毕业论文 E1–E4 可复现对照实测框架与真实数据记录
+- [x] **M5 Quality Gate、L2 离线重评、中文 RAG 靶场、LLM-as-a-Judge 与 E1–E4 实测套件**（[实现计划](docs/superpowers/plans/2026-11-29-m5-gate-rescore-rag-judge.md)）
+  - Flyway `V7`（`quality_gate_rule`、`quality_gate_result`、`rag_corpus`、`rag_chunk` 与 `eval_run` 扩展字段）
+  - Run 级 / Diff 级 Fail-Closed 质量门禁引擎、自动触发与持久化 `GateResult`
+  - L2 离线重评（`RESCORE` Run 复用历史输出、零目标调用成本、源 Run 严格不可变）
+  - 内置 24 篇中文技术语料库 + 20 题测试集、纯 Java BM25（字符 bigram）+ 余弦相似度 + 混合检索、`RagTarget`、`RETRIEVAL` Span 与 `RAG_MISSING_EXPECTED_DOC` 诊断线索
+  - LLM-as-a-Judge（1–5 分归一化 `(s-1)/4`、`<candidate_output>` 边界标签防提示词注入、共享 Provider 令牌桶限流与预算追踪）
+  - 毕业论文 E1–E4 可复现基准套件（`ThesisExperimentHarnessTest` + [实验协议](docs/experiments/e1-e4-protocol.md)）与 Vue 3 控制台全模块交付
 
 ---
 
@@ -111,7 +111,7 @@ docker compose up -d      # 启动 MySQL 8（宿主机端口 13306）与 Redis 7
 
 > 安全提醒：`.env` 已被 `.gitignore` 忽略，**严禁提交任何真实主密钥或上游 API Key**。
 
-### 2）启动后端（`:8080`，自动执行 Flyway `V1`–`V6` 迁移）
+### 2）启动后端（`:8080`，自动执行 Flyway `V1`–`V7` 迁移）
 
 ```bash
 set -a && source .env && set +a
@@ -130,11 +130,15 @@ npm --prefix frontend run dev
 
 浏览器访问 `http://localhost:5173`，使用 `.env` 中配置的种子管理员账号（用户名 `admin`）登录即可。
 
-### 4）运行自动化测试与前端构建检查
+### 4）运行自动化测试、毕业论文基准套件与前端构建检查
 
 ```bash
-# 后端全量测试（基于 H2 MySQL 兼容模式 + MockWebServer，无需外部依赖）
+# 后端全量常规测试（206 tests，默认排除 benchmark，无需外部依赖）
 mvn -f backend/pom.xml test
+
+# 毕业论文 E1–E4 可复现对照基准（quick 冒烟 / 正式采集并写入报告）
+mvn -f backend/pom.xml test -Pbenchmark -Dbenchmark.quick=true
+mvn -f backend/pom.xml test -Pbenchmark -Dbenchmark.writeReport=true
 
 # 前端 TypeScript 类型检查与生产构建
 npm --prefix frontend run build
@@ -142,12 +146,13 @@ npm --prefix frontend run build
 
 ---
 
-## 6. 零费用完整演示路径（M1–M4）
+## 6. 零费用完整演示路径（M1–M5）
 
 1. **数据集版本快照**：在「数据集」页新建数据集，以 JSONL/JSON 导入带断言（如 `json_valid`、`contains`）的用例创建 `v1`，查看每条用例的规范化 `case_hash`。
 2. **确定性 Mock 渠道**：在「模型渠道」页分别创建 `mock-good`（基准）与 `mock-sloppy` / `mock-slow` / `mock-flaky`（候选），执行单次冒烟测试确认连通性。
-3. **高并发评测与评分明细**：在「评测任务」页分别基于基准与候选渠道发起批量评测，观察实时轮询进度、规则评分通过率、分断言通过率分布，以及用例抽屉里的 `EvalAttempt` 时间线与 Trace 瀑布图。
-4. **五维 Regression Diff 与根因回放**：在「回归对比」页选择上述两次终态任务发起对比，查看五维退化汇总卡片、`case_hash` 公平性标记与规则化 Span 诊断线索，并一键跳转基准/候选 Trace 瀑布图对比执行链路。
+3. **高并发评测、LLM Judge 与 L2 离线重评**：在「评测任务」页发起批量评测，观察 2 秒轮询进度、规则断言 + LLM Judge 评分明细与 Trace 瀑布图；在终态任务详情页一键发起「L2 离线重评」零成本切换评分策略。
+4. **内置中文 RAG 靶场**：在「RAG 靶场」页一键加载内置 24 篇中文技术语料库与 20 题黄金测试集，在线体验 `BM25 / VECTOR / HYBRID` 检索，发起 `RAG` 评测查看 `Hit@K / Recall@K / MRR` 与 `RETRIEVAL` Span。
+5. **五维 Regression Diff 与 Fail-Closed 质量门禁**：在「回归对比」页发起对比，查看五维退化卡片、`case_hash` 公平性校验与 `RAG_MISSING_EXPECTED_DOC` 等规则化 Span 诊断线索；在「质量门禁」页配置 Run 级 / Diff 级放行规则并验证 `PASS / FAIL` 门禁判定。
 
 ---
 

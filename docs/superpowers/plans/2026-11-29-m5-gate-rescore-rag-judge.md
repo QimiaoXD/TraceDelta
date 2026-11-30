@@ -125,23 +125,23 @@
   - `RagCorpusMapper`, `RagChunkMapper` (`findByCorpusIdOrdered(Long corpusId)`, `deleteByCorpusId(Long corpusId)`).
   - `TargetType.RAG`, extended `TargetConfigSnapshot` (preserving all M2/M3/M4 constructors + `@JsonIgnoreProperties(ignoreUnknown = true)`), extended `EvaluationConfigSnapshot` (preserving 1-arg constructor `EvaluationConfigSnapshot(boolean ruleEvalEnabled)`).
 
-- [ ] **Step 1: Write failing persistence & backward-compatibility test `M5PersistenceSchemaTest`**
+- [x] **Step 1: Write failing persistence & backward-compatibility test `M5PersistenceSchemaTest`**
   - Verify Flyway applies `V7` cleanly on H2.
   - Insert/query `GateRuleEntity`, `GateResultEntity`, `RagCorpusEntity`, `RagChunkEntity`.
   - Verify `EvalRunEntity` persists `sourceRunId`, `ragCorpusId`, `llmJudgeEnabled`, `gateRuleId`.
   - Verify legacy M4 JSON `{"ruleEvalEnabled":true}` deserializes into `EvaluationConfigSnapshot` with `llmJudgeEnabled == false`, `judgePassMinRawScore == 4`, and legacy M3 `TargetConfigSnapshot` JSON without RAG fields deserializes cleanly.
-- [ ] **Step 2: Run test to verify RED**
+- [x] **Step 2: Run test to verify RED**
   - Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" /opt/homebrew/bin/mvn -f backend/pom.xml test -Dtest=M5PersistenceSchemaTest`
   - Expected: FAIL (compilation error / missing types).
-- [ ] **Step 3: Implement `V7` SQL migration, entities, mappers, enums, and snapshot extensions**
+- [x] **Step 3: Implement `V7` SQL migration, entities, mappers, enums, and snapshot extensions**
   - Ensure all SQL DDL uses H2+MySQL compatible types (`BIGINT AUTO_INCREMENT`, `LONGTEXT`, `DECIMAL`, `DATETIME`, `BOOLEAN`, explicit constraint names).
   - `GateMetric` defines:
     - `RUN`: `PASS_RATE`, `AVG_QUALITY_SCORE`, `P95_LATENCY_MS`, `EXEC_FAILURE_RATE`, `TOTAL_COST_USD`
     - `DIFF`: `FUNCTIONAL_REGRESSIONS`, `QUALITY_REGRESSIONS`, `PERFORMANCE_REGRESSIONS`, `COST_REGRESSIONS`, `RELIABILITY_REGRESSIONS`, `PASS_RATE_DELTA`, `AVG_QUALITY_DELTA`, `UNFAIR_CASES`
-- [ ] **Step 4: Run full test suite to verify GREEN**
+- [x] **Step 4: Run full test suite to verify GREEN**
   - Run: `JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" /opt/homebrew/bin/mvn -f backend/pom.xml test`
   - Expected: All existing 188 tests + new `M5PersistenceSchemaTest` PASS.
-- [ ] **Step 5: Bilingual commit & push**
+- [x] **Step 5: Bilingual commit & push**
   - Commit message: `feat(m5): add V7 schema, gate/rag entities & mappers, and snapshot extensions / 新增 V7 迁移、质量门禁与 RAG 实体 Mapper 及快照扩展`
 
 ---
@@ -176,7 +176,7 @@
     - `POST /api/gates/evaluate` (`{ ruleId, scope, targetId }`)
     - `GET /api/gates/results?scope=&targetId=`, `GET /api/gates/results/{id}`
 
-- [ ] **Step 1: Write failing unit & integration tests**
+- [x] **Step 1: Write failing unit & integration tests**
   - `QualityGateEngineTest`:
     - `RUN` gate `PASSED` when `PASS_RATE >= 0.80`, `P95_LATENCY_MS <= 500`, `EXEC_FAILURE_RATE <= 0.05`.
     - `RUN` gate `BLOCKED` with itemized trigger messages when `P95_LATENCY_MS` exceeds threshold or `PASS_RATE` falls below threshold.
@@ -188,10 +188,10 @@
     - **Review Focus #1**: Updating/deleting the `GateRule` afterwards leaves persisted `GateResult.ruleSnapshotJson` and `triggersJson` unchanged.
     - **Review Focus #5**: Deleting a Diff cleans its `DIFF` `gate_result` rows; deleting a Run cleans both its `RUN` `gate_result` rows and dependent `DIFF` `gate_result` rows.
     - Optional auto-gate: creating a Diff with `gateRuleId` automatically persists a `GateResult`.
-- [ ] **Step 2: Run tests to verify RED**
-- [ ] **Step 3: Implement `QualityGateEngine`, `GateService`, `GateAutoEvaluationListener`, `GateController`, and cascade hooks**
-- [ ] **Step 4: Run `mvn test` to verify GREEN**
-- [ ] **Step 5: Bilingual commit & push**
+- [x] **Step 2: Run tests to verify RED**
+- [x] **Step 3: Implement `QualityGateEngine`, `GateService`, `GateAutoEvaluationListener`, `GateController`, and cascade hooks**
+- [x] **Step 4: Run `mvn test` to verify GREEN**
+- [x] **Step 5: Bilingual commit & push**
   - Commit message: `feat(gate): implement Quality Gate engine, persisted GateResult, and /api/gates REST API / 实现质量门禁规则引擎、持久化判定结果与 REST 接口`
 
 ---
@@ -220,7 +220,7 @@
   - `LlmJudgeEvaluator.evaluate(EvalRunEntity run, EvaluationConfigSnapshot config, CaseSnapshot snapshot, String candidateOutput, RunControlHandle handle) -> LlmJudgeOutcome`
   - `eval_score` rows with `evaluator_type = "llm_judge"`, `evaluator_name = "llm_judge:" + model`, `assertion_index = 0`, `detail_json` containing `rawScore`, `minRawScore`, `model`, `inputTokens`, `outputTokens`, `estimatedCostUsd`.
 
-- [ ] **Step 1: Write failing unit & integration tests**
+- [x] **Step 1: Write failing unit & integration tests**
   - `LlmJudgeEvaluatorTest`:
     - Normalization table exactness: `1 -> 0.0000`, `2 -> 0.2500`, `3 -> 0.5000`, `4 -> 0.7500 (passed=true)`, `5 -> 1.0000 (passed=true)`; custom threshold `minRawScore=5` makes `s=4` fail.
     - Parses both raw JSON and ```` ```json ... ``` ```` fenced output.
@@ -229,10 +229,10 @@
     - **Review Focus #2 (Fail-Closed)**: Out-of-range score (`score: 6`), non-JSON garbage, or upstream timeout returns `score=0.0000, passed=false` with explicit reason and never throws.
   - `LlmJudgeIntegrationTest`:
     - Run with `ruleEvalEnabled=true` + `llmJudgeEnabled=true` (Mock Judge) executes end-to-end: persists both rule scores and `llm_judge` score in `eval_score`, enforces AND pass semantics (rule passes + judge fails → `FAILED`, `qualityScore = mean`), records judge usage in `EVALUATOR` Span, appears in `/api/runs/{id}/score-breakdown`, and never marks case `EXEC_FAILED` on judge parse failure.
-- [ ] **Step 2: Run tests to verify RED**
-- [ ] **Step 3: Implement prompt builder, parser, Mock judge mode, `LlmJudgeEvaluator`, and orchestrator/worker/service wiring**
-- [ ] **Step 4: Run `mvn test` to verify GREEN**
-- [ ] **Step 5: Bilingual commit & push**
+- [x] **Step 2: Run tests to verify RED**
+- [x] **Step 3: Implement prompt builder, parser, Mock judge mode, `LlmJudgeEvaluator`, and orchestrator/worker/service wiring**
+- [x] **Step 4: Run `mvn test` to verify GREEN**
+- [x] **Step 5: Bilingual commit & push**
   - Commit message: `feat(evaluator): implement LLM-as-a-Judge with 1-5 normalization, boundary-tag anti-injection, and shared provider rate limit / 实现 LLM-as-a-Judge 评分器、1-5 分归一化、防注入边界标签与共享渠道限流`
 
 ---
@@ -254,7 +254,7 @@
   - `POST /api/runs/{sourceRunId}/rescore` (`RescoreRunRequest`) → `ApiResponse<EvalRunDetailView>` with `runType = "RESCORE"`, `sourceRunId = sourceRunId`.
   - `EvalCaseWorker.rescoreCase(...)` emitting `CASE_ROOT` + `EVALUATOR` spans (zero `ATTEMPT` / `LLM_CALL` / `HTTP_CALL` / `RETRIEVAL` spans).
 
-- [ ] **Step 1: Write failing integration test `RescoreRunIntegrationTest`**
+- [x] **Step 1: Write failing integration test `RescoreRunIntegrationTest`**
   - Create & complete a standard Mock Run (`sourceRun`) with `ruleEvalEnabled=false` (so all cases are `UNSCORED`).
   - Spy on `TargetRegistry` / `EvalTarget`: call `POST /api/runs/{sourceRunId}/rescore` with `ruleEvalEnabled=true, llmJudgeEnabled=false`.
   - **Review Focus #3**:
@@ -266,10 +266,10 @@
     - Assert `POST /api/runs/{nonTerminalId}/rescore` returns `409 INVALID_STATE`; disabling both rule & judge returns `400 VALIDATION_ERROR`.
     - Assert `POST /api/diffs` between `sourceRun` and `rescoreRun` AND `POST /api/gates/evaluate` on `rescoreRun` succeed cleanly.
     - Also verify L2 Rescore with `llmJudgeEnabled=true` runs Judge on copied outputs without calling target.
-- [ ] **Step 2: Run test to verify RED**
-- [ ] **Step 3: Implement `RescoreRunRequest`, `EvalCaseWorker.rescoreCase`, `EvalRunExecutor` rescore branch, `EvalRunService.createRescoreAndStart`, and controller endpoint**
-- [ ] **Step 4: Run `mvn test` to verify GREEN**
-- [ ] **Step 5: Bilingual commit & push**
+- [x] **Step 2: Run test to verify RED**
+- [x] **Step 3: Implement `RescoreRunRequest`, `EvalCaseWorker.rescoreCase`, `EvalRunExecutor` rescore branch, `EvalRunService.createRescoreAndStart`, and controller endpoint**
+- [x] **Step 4: Run `mvn test` to verify GREEN**
+- [x] **Step 5: Bilingual commit & push**
   - Commit message: `feat(runner): implement L2 offline RESCORE runs reusing historical outputs at zero target cost / 实现 L2 离线重评任务（复用历史输出、零目标调用费用）`
 
 ---
@@ -312,7 +312,7 @@
     - `POST /api/rag/corpora/{id}/reindex` (recompute embeddings using Mock or OpenAI-compatible Embedding provider)
     - `POST /api/rag/corpora/{id}/search` (interactive search returning ranked chunks + BM25/Vector/Final scores)
 
-- [ ] **Step 1: Write failing unit, MockWebServer, and MockMvc tests**
+- [x] **Step 1: Write failing unit, MockWebServer, and MockMvc tests**
   - `RagRetrievalEngineTest`:
     - `ChineseBigramTokenizer` splits `"Java 21 虚拟线程"` into `["java", "21", "虚拟", "拟线", "线程"]`.
     - `ChineseTextChunker` chunks long text with overlap without infinite loop or empty chunks.
@@ -325,10 +325,10 @@
   - `RagControllerIntegrationTest`:
     - `POST /api/rag/corpora/bootstrap-builtin` loads all 24 built-in Chinese docs + 20-case RAG dataset with `expected_doc_ids`, and calling it a second time is idempotent (no duplicates).
     - `POST /api/rag/corpora/{id}/search` works for `BM25`, `VECTOR`, and `HYBRID`.
-- [ ] **Step 2: Run tests to verify RED**
-- [ ] **Step 3: Author built-in Chinese technical corpus & 20-case gold JSONL, implement chunker/tokenizer/retrievers/embedding clients/services/controller**
-- [ ] **Step 4: Run `mvn test` to verify GREEN**
-- [ ] **Step 5: Bilingual commit & push**
+- [x] **Step 2: Run tests to verify RED**
+- [x] **Step 3: Author built-in Chinese technical corpus & 20-case gold JSONL, implement chunker/tokenizer/retrievers/embedding clients/services/controller**
+- [x] **Step 4: Run `mvn test` to verify GREEN**
+- [x] **Step 5: Bilingual commit & push**
   - Commit message: `feat(rag): add built-in Chinese tech corpus, Java BM25 bigram + cosine vector + hybrid retrieval, and /api/rag API / 新增内置中文技术语料库、Java BM25+向量+混合检索与 RAG 接口`
 
 ---
@@ -355,7 +355,7 @@
   - `GET /api/runs/{id}/rag-metrics` → `ApiResponse<RagRunMetricsView>` (`retrievalMode`, `topK`, `evaluatedCases`, `avgRecallAtK`, `hitRateAtK`, `mrr`, `avgRetrievalLatencyMs`).
   - `SpanDiagnosticAnalyzer` clue code `RAG_MISSING_EXPECTED_DOC` (`severity = "HIGH"`, `dimension = "FUNCTIONAL"`, `spanKind = "RETRIEVAL"`).
 
-- [ ] **Step 1: Write failing integration test `RagTargetAndDiagnosticIntegrationTest`**
+- [x] **Step 1: Write failing integration test `RagTargetAndDiagnosticIntegrationTest`**
   - Bootstrap built-in Chinese corpus + dataset.
   - Run a `TargetType.RAG` evaluation (`BM25`, `topK=3`) and verify:
     - Each case emits `RETRIEVAL` + `PROMPT_RENDER` + `LLM_CALL` spans.
@@ -363,10 +363,10 @@
   - **Review Focus #4**:
     - Create a case whose `expected_doc_ids` is guaranteed missed (e.g. unrelated corpus or `topK=1` missing doc) and verify `MockLlmClient` does NOT return `referenceAnswer`, `RETRIEVAL` Span records `hit_at_k=false` and `missing_doc_ids`, and case assertion fails truthfully.
     - Run Base (hits expected doc) vs Candidate (misses expected doc) → `POST /api/diffs` → verify `CaseDiagnostics` contains clue `RAG_MISSING_EXPECTED_DOC` with `primaryStep == "RETRIEVAL"` and exact `missingDocIds`.
-- [ ] **Step 2: Run test to verify RED**
-- [ ] **Step 3: Implement `RagTarget`, `MockLlmClient` honest `ragContextHit`, `RagMetricsAggregator`, `EvalRunService` RAG wiring, and `SpanDiagnosticAnalyzer` RAG missing-doc rule**
-- [ ] **Step 4: Run `mvn test` to verify GREEN**
-- [ ] **Step 5: Bilingual commit & push**
+- [x] **Step 2: Run test to verify RED**
+- [x] **Step 3: Implement `RagTarget`, `MockLlmClient` honest `ragContextHit`, `RagMetricsAggregator`, `EvalRunService` RAG wiring, and `SpanDiagnosticAnalyzer` RAG missing-doc rule**
+- [x] **Step 4: Run `mvn test` to verify GREEN**
+- [x] **Step 5: Bilingual commit & push**
   - Commit message: `feat(rag): wire RagTarget, RETRIEVAL spans, RAG metrics API, and missing-doc regression diagnostics / 接入 RagTarget、RETRIEVAL 链路、RAG 指标接口与未命中文档诊断线索`
 
 ---
@@ -394,13 +394,13 @@
 - Consumes: All M1–M5 backend REST endpoints (`/api/gates/*`, `/api/rag/*`, `/api/runs/{id}/rescore`, `/api/runs/{id}/rag-metrics`, `/api/runs`, `/api/diffs`).
 - Produces: Complete Vue 3 console adhering strictly to `DESIGN.md` (Light/Dark/System themes, WCAG 2.2 AA, zero fake data).
 
-- [ ] **Step 1: Add TypeScript API clients (`gate.ts`, `rag.ts`) and extend `run.ts`, `diff.ts`, `runFormat.ts`, `consoleData.ts`, `TdIcon.vue`**
-- [ ] **Step 2: Implement `GatesView.vue` (`/gates`) and `RagCorporaView.vue` (`/rag-corpora`), wire routes & sidebar**
-- [ ] **Step 3: Upgrade `RunsView.vue`, `RunDetailView.vue`, `DiffsView.vue`, `DiffDetailView.vue`, and `TraceWaterfall.vue`**
-- [ ] **Step 4: Run TypeScript type-check & production build**
+- [x] **Step 1: Add TypeScript API clients (`gate.ts`, `rag.ts`) and extend `run.ts`, `diff.ts`, `runFormat.ts`, `consoleData.ts`, `TdIcon.vue`**
+- [x] **Step 2: Implement `GatesView.vue` (`/gates`) and `RagCorporaView.vue` (`/rag-corpora`), wire routes & sidebar**
+- [x] **Step 3: Upgrade `RunsView.vue`, `RunDetailView.vue`, `DiffsView.vue`, `DiffDetailView.vue`, and `TraceWaterfall.vue`**
+- [x] **Step 4: Run TypeScript type-check & production build**
   - Run: `npm --prefix frontend run build`
   - Expected: `vue-tsc --noEmit && vite build` exits 0 with zero errors.
-- [ ] **Step 5: Bilingual commit & push**
+- [x] **Step 5: Bilingual commit & push**
   - Commit message: `feat(frontend): add Quality Gate, RAG benchmark console, L2 rescore, and LLM Judge UI / 新增前端质量门禁、RAG 靶场控制台、L2 离线重评与 LLM Judge 界面`
 
 ---
@@ -418,8 +418,8 @@
 - Consumes: `EvalRunService`, `EvalRunExecutor`, `EvalRecoveryService`, `CompositeTokenBucketRateLimiter`, `RagCorpusService`, `RagRetrievalService`, `DiffService`, `GateService`.
 - Produces: Reproducible one-command E1–E4 thesis measurement harness writing real measurements to `docs/experiments/results/` (gitignored or user-committed after real runs).
 
-- [ ] **Step 1: Write `ThesisExperimentHarnessTest` covering E1 (Sequential vs FixedThreadPool vs VirtualThreads + Sync vs Async Trace), E2 (NoLimit vs FixedRate vs TokenBucket), E3 (Scratch vs Case-Level vs Attempt-Aware crash recovery), and E4 (BM25 vs Vector vs Hybrid Recall@K/MRR/AnswerAccuracy + Binary vs 5D Diff Precision/Recall)**
-- [ ] **Step 2: Run default `mvn test` AND benchmark dry-run (`-Dgroups=benchmark -Dbenchmark.quick=true`) to verify both succeed cleanly**
-- [ ] **Step 3: Write `docs/experiments/README.md`, `docs/experiments/e1-e4-protocol.md`, and sync `DESIGN.md`, `PRODUCT.md`, `AGENTS.md`, `README.md`**
-- [ ] **Step 4: Bilingual commit & push**
+- [x] **Step 1: Write `ThesisExperimentHarnessTest` covering E1 (Sequential vs FixedThreadPool vs VirtualThreads + Sync vs Async Trace), E2 (NoLimit vs FixedRate vs TokenBucket), E3 (Scratch vs Case-Level vs Attempt-Aware crash recovery), and E4 (BM25 vs Vector vs Hybrid Recall@K/MRR/AnswerAccuracy + Binary vs 5D Diff Precision/Recall)**
+- [x] **Step 2: Run default `mvn test` AND benchmark dry-run (`-Dgroups=benchmark -Dbenchmark.quick=true`) to verify both succeed cleanly**
+- [x] **Step 3: Write `docs/experiments/README.md`, `docs/experiments/e1-e4-protocol.md`, and sync `DESIGN.md`, `PRODUCT.md`, `AGENTS.md`, `README.md`**
+- [x] **Step 4: Bilingual commit & push**
   - Commit message: `feat(benchmark): add reproducible thesis E1-E4 experiment harness and sync M5 docs / 新增毕业论文 E1-E4 可复现对照实测框架并同步 M5 文档`
