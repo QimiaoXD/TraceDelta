@@ -3,6 +3,7 @@ package io.tracedelta.runner;
 import io.tracedelta.common.ApiResponse;
 import io.tracedelta.evaluator.EvalScoreView;
 import io.tracedelta.evaluator.EvaluatorBreakdownView;
+import io.tracedelta.rag.RagRunMetricsView;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -73,6 +74,11 @@ public class EvalRunController {
     @GetMapping("/{id}/score-breakdown")
     public ApiResponse<List<EvaluatorBreakdownView>> scoreBreakdown(@PathVariable Long id) {
         return ApiResponse.ok(evalRunService.getScoreBreakdown(id));
+    }
+
+    @GetMapping("/{id}/rag-metrics")
+    public ApiResponse<RagRunMetricsView> ragMetrics(@PathVariable Long id) {
+        return ApiResponse.ok(evalRunService.getRagMetrics(id));
     }
 
     @PostMapping("/{id}/cancel")

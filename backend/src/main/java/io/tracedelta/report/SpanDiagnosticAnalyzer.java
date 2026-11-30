@@ -1,5 +1,7 @@
 package io.tracedelta.report;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.tracedelta.evaluator.EvalScoreEntity;
 import io.tracedelta.runner.EvalResultEntity;
 import io.tracedelta.runner.EvalResultStatus;
@@ -16,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -28,6 +31,17 @@ public class SpanDiagnosticAnalyzer {
             SpanKind.LLM_CALL.name(),
             SpanKind.HTTP_CALL.name(),
             SpanKind.EVALUATOR.name());
+
+    private final ObjectMapper objectMapper;
+
+    public SpanDiagnosticAnalyzer() {
+        this(new ObjectMapper());
+    }
+
+    @Autowired
+    public SpanDiagnosticAnalyzer(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
 
     public CaseDiagnostics analyze(
             EvalRunEntity baseRun,
@@ -87,6 +101,54 @@ public class SpanDiagnosticAnalyzer {
                     SpanKind.ATTEMPT.name(),
                     "重试次数由 " + baseAttempts + " 次增至 " + candAttempts + " 次",
                     Map.of("baseAttempts", baseAttempts, "candidateAttempts", candAttempts)));
+        }
+
+        // 2b. RAG retrieval missing expected documents (Spec 4.11 C)
+        TraceSpanEntity baseRetSpan = findLatestSpanByKind(safeBaseSpans, SpanKind.RETRIEVAL.name());
+        TraceSpanEntity candRetSpan = findLatestSpanByKind(safeCandSpans, SpanKind.RETRIEVAL.name());
+        if (candRetSpan != null) {
+            JsonNode candRetAttrs = parseJsonQuietly(candRetSpan.getAttributesJson());
+            JsonNode baseRetAttrs = baseRetSpan == null ? null : parseJsonQuietly(baseRetSpan.getAttributesJson());
+            List<String> candMissing = readStringList(candRetAttrs, "tracedelta.rag.missing_doc_ids");
+            if (!candMissing.isEmpty()) {
+                List<String> baseRetrieved = readStringList(baseRetAttrs, "tracedelta.rag.retrieved_doc_ids");
+                List<String> candRetrieved = readStringList(candRetAttrs, "tracedelta.rag.retrieved_doc_ids");
+                List<String> expectedDocs = readStringList(candRetAttrs, "tracedelta.rag.expected_doc_ids");
+                Double baseRecall = readDoubleOrNull(baseRetAttrs, "tracedelta.rag.recall_at_k");
+                Double candRecall = readDoubleOrNull(candRetAttrs, "tracedelta.rag.recall_at_k");
+                Double baseMrr = readDoubleOrNull(baseRetAttrs, "tracedelta.rag.mrr");
+                Double candMrr = readDoubleOrNull(candRetAttrs, "tracedelta.rag.mrr");
+
+                boolean recallDropped = baseRecall != null && candRecall != null && candRecall < baseRecall;
+                String severity = (recallDropped || baseRetAttrs == null || candRecall == null || candRecall == 0.0)
+                        ? "HIGH" : "MEDIUM";
+                StringBuilder msg = new StringBuilder("新版本检索未命中参考文档（缺失：")
+                        .append(String.join(", ", candMissing)).append("）");
+                if (baseRecall != null && candRecall != null) {
+                    msg.append(String.format("；Recall@K 由 %.2f 变为 %.2f", baseRecall, candRecall));
+                }
+
+                Map<String, Object> ev = new LinkedHashMap<>();
+                ev.put("expectedDocIds", expectedDocs);
+                ev.put("missingDocIds", candMissing);
+                ev.put("baseRetrievedDocIds", baseRetrieved);
+                ev.put("candidateRetrievedDocIds", candRetrieved);
+                if (baseRecall != null) ev.put("baseRecallAtK", baseRecall);
+                if (candRecall != null) ev.put("candidateRecallAtK", candRecall);
+                if (baseMrr != null) ev.put("baseMrr", baseMrr);
+                if (candMrr != null) ev.put("candidateMrr", candMrr);
+
+                clues.add(new DiagnosticClue(
+                        "RAG_MISSING_EXPECTED_DOC",
+                        severity,
+                        RegressionDimension.FUNCTIONAL.name(),
+                        SpanKind.RETRIEVAL.name(),
+                        msg.toString(),
+                        ev));
+                if (primaryStep == null) {
+                    primaryStep = SpanKind.RETRIEVAL.name();
+                }
+            }
         }
 
         // 3. First newly failed (or first failed) assertion
@@ -232,6 +294,53 @@ public class SpanDiagnosticAnalyzer {
                 .thenComparing(DiagnosticClue::code));
 
         return new CaseDiagnostics(primaryStep, clues);
+    }
+
+    private TraceSpanEntity findLatestSpanByKind(List<TraceSpanEntity> spans, String spanKind) {
+        TraceSpanEntity latest = null;
+        int maxAttempt = -1;
+        for (TraceSpanEntity s : spans) {
+            if (!spanKind.equals(s.getSpanKind())) {
+                continue;
+            }
+            int att = s.getAttemptNo() == null ? 0 : s.getAttemptNo();
+            if (att >= maxAttempt) {
+                maxAttempt = att;
+                latest = s;
+            }
+        }
+        return latest;
+    }
+
+    private JsonNode parseJsonQuietly(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(json);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static List<String> readStringList(JsonNode node, String field) {
+        if (node == null || !node.has(field) || !node.get(field).isArray()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        for (JsonNode item : node.get(field)) {
+            if (item.isTextual() && !item.asText().isBlank()) {
+                out.add(item.asText());
+            }
+        }
+        return out;
+    }
+
+    private static Double readDoubleOrNull(JsonNode node, String field) {
+        if (node == null || !node.hasNonNull(field) || !node.get(field).isNumber()) {
+            return null;
+        }
+        return node.get(field).asDouble();
     }
 
     private TraceSpanEntity findPrimaryErrorSpan(List<TraceSpanEntity> spans) {

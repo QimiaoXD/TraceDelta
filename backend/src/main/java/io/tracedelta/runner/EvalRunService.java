@@ -22,6 +22,13 @@ import io.tracedelta.gate.GateScope;
 import io.tracedelta.provider.ProviderConfigEntity;
 import io.tracedelta.provider.ProviderService;
 import io.tracedelta.provider.ProviderType;
+import io.tracedelta.rag.RagCorpusEntity;
+import io.tracedelta.rag.RagCorpusService;
+import io.tracedelta.rag.RagMetricsAggregator;
+import io.tracedelta.rag.RagRetrievalService;
+import io.tracedelta.rag.RagRunMetricsView;
+import io.tracedelta.rag.RagTarget;
+import io.tracedelta.rag.RetrievalMode;
 import io.tracedelta.report.EvalDiffCaseMapper;
 import io.tracedelta.report.EvalDiffReportMapper;
 import io.tracedelta.target.CaseSnapshot;
@@ -56,6 +63,8 @@ public class EvalRunService {
     private final DatasetCaseMapper caseMapper;
     private final ProviderService providerService;
     private final HttpTargetService httpTargetService;
+    private final RagCorpusService ragCorpusService;
+    private final RagMetricsAggregator ragMetricsAggregator;
     private final TargetRegistry targetRegistry;
     private final RunnerProperties properties;
     private final EvalRunExecutor runExecutor;
@@ -77,6 +86,8 @@ public class EvalRunService {
             DatasetCaseMapper caseMapper,
             ProviderService providerService,
             HttpTargetService httpTargetService,
+            RagCorpusService ragCorpusService,
+            RagMetricsAggregator ragMetricsAggregator,
             TargetRegistry targetRegistry,
             RunnerProperties properties,
             EvalRunExecutor runExecutor,
@@ -96,6 +107,8 @@ public class EvalRunService {
         this.caseMapper = caseMapper;
         this.providerService = providerService;
         this.httpTargetService = httpTargetService;
+        this.ragCorpusService = ragCorpusService;
+        this.ragMetricsAggregator = ragMetricsAggregator;
         this.targetRegistry = targetRegistry;
         this.properties = properties;
         this.runExecutor = runExecutor;
@@ -142,6 +155,7 @@ public class EvalRunService {
 
         Long providerId = null;
         Long httpTargetId = null;
+        Long ragCorpusId = null;
         String targetDisplayName;
         String modelDisplay;
         long defaultTimeout = properties.getDefaultRequestTimeoutMs();
@@ -159,6 +173,57 @@ public class EvalRunService {
                 defaultTimeout = httpTarget.getDefaultTimeoutMs();
             }
             targetSnapshot = TargetConfigSnapshot.forHttp(httpTarget);
+        } else if (targetType == TargetType.RAG) {
+            if (request.providerId() == null) {
+                throw new BizException(ErrorCode.VALIDATION_ERROR, "RAG 目标评测必须指定生成模型 providerId");
+            }
+            if (request.ragCorpusId() == null) {
+                throw new BizException(ErrorCode.VALIDATION_ERROR, "RAG 目标评测必须指定知识库 ragCorpusId");
+            }
+            ProviderConfigEntity provider = providerService.getEntity(request.providerId());
+            RagCorpusEntity corpus = ragCorpusService.getEntity(request.ragCorpusId());
+            RetrievalMode mode = isBlank(request.ragRetrievalMode())
+                    ? RetrievalMode.HYBRID
+                    : parseRetrievalMode(request.ragRetrievalMode());
+            int topK = request.ragTopK() == null ? RagRetrievalService.DEFAULT_TOP_K : request.ragTopK();
+            if (topK < 1 || topK > 20) {
+                throw new BizException(ErrorCode.VALIDATION_ERROR, "ragTopK 必须在 1 到 20 之间");
+            }
+            double alpha = request.ragHybridAlpha() == null
+                    ? RagRetrievalService.DEFAULT_HYBRID_ALPHA
+                    : request.ragHybridAlpha();
+            if (alpha < 0.0 || alpha > 1.0) {
+                throw new BizException(ErrorCode.VALIDATION_ERROR, "ragHybridAlpha 必须在 0.0 到 1.0 之间");
+            }
+            Long embProviderId = request.ragEmbeddingProviderId() != null
+                    ? request.ragEmbeddingProviderId()
+                    : corpus.getEmbeddingProviderId();
+            String embModel = !isBlank(request.ragEmbeddingModel())
+                    ? request.ragEmbeddingModel().trim()
+                    : corpus.getEmbeddingModel();
+
+            providerId = provider.getId();
+            ragCorpusId = corpus.getId();
+            targetDisplayName = corpus.getName() + " · " + provider.getName();
+            String genModel = isBlank(request.model()) ? provider.getDefaultModel() : request.model().trim();
+            modelDisplay = mode.name() + "(K=" + topK + ") / " + genModel;
+            targetSnapshot = TargetConfigSnapshot.forRag(
+                    provider.getId(),
+                    provider.getName(),
+                    ProviderType.valueOf(provider.getProviderType()),
+                    provider.getBaseUrl(),
+                    genModel,
+                    provider.getPricingJson(),
+                    provider.getMockConfigJson(),
+                    isBlank(request.systemPrompt()) ? RagTarget.DEFAULT_SYSTEM_PROMPT : request.systemPrompt().trim(),
+                    isBlank(request.userPromptTemplate()) ? RagTarget.DEFAULT_USER_TEMPLATE : request.userPromptTemplate(),
+                    corpus.getId(),
+                    corpus.getName(),
+                    mode.name(),
+                    topK,
+                    alpha,
+                    embProviderId,
+                    embModel);
         } else {
             if (request.providerId() == null) {
                 throw new BizException(ErrorCode.VALIDATION_ERROR, "Prompt 目标评测必须指定 providerId");
@@ -230,6 +295,7 @@ public class EvalRunService {
         String targetSnapshotJson = writeJson(targetSnapshot);
         final Long finalProviderId = providerId;
         final Long finalHttpTargetId = httpTargetId;
+        final Long finalRagCorpusId = ragCorpusId;
         final String finalTargetDisplayName = targetDisplayName;
         final String finalModelDisplay = modelDisplay;
 
@@ -247,6 +313,7 @@ public class EvalRunService {
             run.setTargetType(targetType.name());
             run.setProviderId(finalProviderId);
             run.setHttpTargetId(finalHttpTargetId);
+            run.setRagCorpusId(finalRagCorpusId);
             run.setProviderNameSnapshot(finalTargetDisplayName);
             run.setModelSnapshot(finalModelDisplay);
             run.setTargetConfigSnapshotJson(targetSnapshotJson);
@@ -548,6 +615,19 @@ public class EvalRunService {
         return evalScoreMapper.aggregateByEvaluatorType(runId).stream()
                 .map(EvaluatorBreakdownView::fromRow)
                 .toList();
+    }
+
+    public RagRunMetricsView getRagMetrics(Long runId) {
+        EvalRunEntity run = getRunOrThrow(runId);
+        return ragMetricsAggregator.aggregate(run);
+    }
+
+    private RetrievalMode parseRetrievalMode(String raw) {
+        try {
+            return RetrievalMode.valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "不支持的 RAG 检索模式: " + raw);
+        }
     }
 
     public List<EvalAttemptView> listAttempts(Long runId, Long resultId) {

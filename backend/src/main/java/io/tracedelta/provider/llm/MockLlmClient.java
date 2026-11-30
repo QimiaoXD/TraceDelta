@@ -71,6 +71,9 @@ public class MockLlmClient implements LlmClient {
     }
 
     private String resolveBaseAnswer(LlmRequest request) {
+        if ("false".equalsIgnoreCase(request.metadata().get("ragContextHit"))) {
+            return "根据当前检索到的参考片段，知识库中未找到足够依据回答该问题。";
+        }
         String ref = request.metadata().get("referenceAnswer");
         if (ref != null && !ref.isEmpty()) {
             return ref;
