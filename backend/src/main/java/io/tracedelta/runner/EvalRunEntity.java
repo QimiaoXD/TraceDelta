@@ -13,6 +13,7 @@ public class EvalRunEntity {
     private Long id;
     private String name;
     private String runType;
+    private Long sourceRunId;
     private String status;
     private String statusReason;
     private Long datasetId;
@@ -22,6 +23,7 @@ public class EvalRunEntity {
     private String targetType;
     private Long providerId;
     private Long httpTargetId;
+    private Long ragCorpusId;
     private String providerNameSnapshot;
     private String modelSnapshot;
     private String targetConfigSnapshotJson;
@@ -52,6 +54,8 @@ public class EvalRunEntity {
     private Boolean traceIncomplete;
     private Integer traceDroppedCount;
     private Boolean ruleEvalEnabled;
+    private Boolean llmJudgeEnabled;
+    private Long gateRuleId;
     private String evaluatorConfigSnapshotJson;
     private Integer scoredCases;
     private Integer passedCases;
@@ -70,6 +74,8 @@ public class EvalRunEntity {
     public void setName(String name) { this.name = name; }
     public String getRunType() { return runType; }
     public void setRunType(String runType) { this.runType = runType; }
+    public Long getSourceRunId() { return sourceRunId; }
+    public void setSourceRunId(Long sourceRunId) { this.sourceRunId = sourceRunId; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public String getStatusReason() { return statusReason; }
@@ -88,6 +94,8 @@ public class EvalRunEntity {
     public void setProviderId(Long providerId) { this.providerId = providerId; }
     public Long getHttpTargetId() { return httpTargetId; }
     public void setHttpTargetId(Long httpTargetId) { this.httpTargetId = httpTargetId; }
+    public Long getRagCorpusId() { return ragCorpusId; }
+    public void setRagCorpusId(Long ragCorpusId) { this.ragCorpusId = ragCorpusId; }
     public String getProviderNameSnapshot() { return providerNameSnapshot; }
     public void setProviderNameSnapshot(String providerNameSnapshot) { this.providerNameSnapshot = providerNameSnapshot; }
     public String getModelSnapshot() { return modelSnapshot; }
@@ -148,6 +156,10 @@ public class EvalRunEntity {
     public void setTraceDroppedCount(Integer traceDroppedCount) { this.traceDroppedCount = traceDroppedCount; }
     public Boolean getRuleEvalEnabled() { return ruleEvalEnabled; }
     public void setRuleEvalEnabled(Boolean ruleEvalEnabled) { this.ruleEvalEnabled = ruleEvalEnabled; }
+    public Boolean getLlmJudgeEnabled() { return llmJudgeEnabled; }
+    public void setLlmJudgeEnabled(Boolean llmJudgeEnabled) { this.llmJudgeEnabled = llmJudgeEnabled; }
+    public Long getGateRuleId() { return gateRuleId; }
+    public void setGateRuleId(Long gateRuleId) { this.gateRuleId = gateRuleId; }
     public String getEvaluatorConfigSnapshotJson() { return evaluatorConfigSnapshotJson; }
     public void setEvaluatorConfigSnapshotJson(String evaluatorConfigSnapshotJson) { this.evaluatorConfigSnapshotJson = evaluatorConfigSnapshotJson; }
     public Integer getScoredCases() { return scoredCases; }
