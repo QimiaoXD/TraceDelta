@@ -9,6 +9,10 @@ import io.tracedelta.common.ErrorCode;
 import io.tracedelta.evaluator.EvalScoreEntity;
 import io.tracedelta.evaluator.EvalScoreMapper;
 import io.tracedelta.evaluator.EvaluatorBreakdownRow;
+import io.tracedelta.gate.GateResultMapper;
+import io.tracedelta.gate.GateRuleEntity;
+import io.tracedelta.gate.GateRuleMapper;
+import io.tracedelta.gate.GateScope;
 import io.tracedelta.runner.EvalResultEntity;
 import io.tracedelta.runner.EvalResultMapper;
 import io.tracedelta.runner.EvalRunEntity;
@@ -20,6 +24,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -35,10 +40,13 @@ public class DiffService {
     private final TraceSpanMapper traceSpanMapper;
     private final EvalDiffReportMapper diffReportMapper;
     private final EvalDiffCaseMapper diffCaseMapper;
+    private final GateRuleMapper gateRuleMapper;
+    private final GateResultMapper gateResultMapper;
     private final DiffProperties diffProperties;
     private final RegressionDiffEngine diffEngine;
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     public DiffService(
             EvalRunMapper runMapper,
@@ -47,20 +55,26 @@ public class DiffService {
             TraceSpanMapper traceSpanMapper,
             EvalDiffReportMapper diffReportMapper,
             EvalDiffCaseMapper diffCaseMapper,
+            GateRuleMapper gateRuleMapper,
+            GateResultMapper gateResultMapper,
             DiffProperties diffProperties,
             RegressionDiffEngine diffEngine,
             TransactionTemplate transactionTemplate,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            ApplicationEventPublisher eventPublisher) {
         this.runMapper = runMapper;
         this.resultMapper = resultMapper;
         this.scoreMapper = scoreMapper;
         this.traceSpanMapper = traceSpanMapper;
         this.diffReportMapper = diffReportMapper;
         this.diffCaseMapper = diffCaseMapper;
+        this.gateRuleMapper = gateRuleMapper;
+        this.gateResultMapper = gateResultMapper;
         this.diffProperties = diffProperties;
         this.diffEngine = diffEngine;
         this.transactionTemplate = transactionTemplate;
         this.objectMapper = objectMapper;
+        this.eventPublisher = eventPublisher;
     }
 
     public DiffReportDetailView createDiff(CreateDiffRequest request) {
@@ -82,6 +96,15 @@ public class DiffService {
         }
 
         DiffThresholds thresholds = validateThresholds(DiffThresholds.merge(request.thresholds(), diffProperties));
+        if (request.gateRuleId() != null) {
+            GateRuleEntity rule = gateRuleMapper.selectById(request.gateRuleId());
+            if (rule == null) {
+                throw new BizException(ErrorCode.NOT_FOUND, "门禁规则不存在: " + request.gateRuleId());
+            }
+            if (!GateScope.DIFF.name().equals(rule.getScope())) {
+                throw new BizException(ErrorCode.VALIDATION_ERROR, "所选门禁规则作用域必须为 DIFF");
+            }
+        }
 
         List<EvalResultEntity> baseResults = loadResults(baseRun.getId());
         List<EvalResultEntity> candResults = loadResults(candRun.getId());
@@ -115,6 +138,10 @@ public class DiffService {
             }
             return computed.report();
         });
+
+        if (request.gateRuleId() != null && saved != null && eventPublisher != null) {
+            eventPublisher.publishEvent(new EvalDiffCreatedEvent(saved.getId(), request.gateRuleId()));
+        }
 
         return toDetailView(saved);
     }
@@ -177,6 +204,7 @@ public class DiffService {
     public void deleteDiff(Long diffId) {
         transactionTemplate.executeWithoutResult(status -> {
             getDiffOrThrow(diffId);
+            gateResultMapper.deleteByScopeAndTarget(GateScope.DIFF.name(), diffId);
             diffCaseMapper.deleteByDiffId(diffId);
             diffReportMapper.deleteById(diffId);
         });

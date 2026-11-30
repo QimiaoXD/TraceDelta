@@ -15,6 +15,8 @@ import io.tracedelta.evaluator.EvalScoreMapper;
 import io.tracedelta.evaluator.EvalScoreView;
 import io.tracedelta.evaluator.EvaluationConfigSnapshot;
 import io.tracedelta.evaluator.EvaluatorBreakdownView;
+import io.tracedelta.gate.GateResultMapper;
+import io.tracedelta.gate.GateScope;
 import io.tracedelta.provider.ProviderConfigEntity;
 import io.tracedelta.provider.ProviderService;
 import io.tracedelta.provider.ProviderType;
@@ -45,6 +47,7 @@ public class EvalRunService {
     private final EvalScoreMapper evalScoreMapper;
     private final EvalDiffCaseMapper diffCaseMapper;
     private final EvalDiffReportMapper diffReportMapper;
+    private final GateResultMapper gateResultMapper;
     private final DatasetMapper datasetMapper;
     private final DatasetVersionMapper versionMapper;
     private final DatasetCaseMapper caseMapper;
@@ -64,6 +67,7 @@ public class EvalRunService {
             EvalScoreMapper evalScoreMapper,
             EvalDiffCaseMapper diffCaseMapper,
             EvalDiffReportMapper diffReportMapper,
+            GateResultMapper gateResultMapper,
             DatasetMapper datasetMapper,
             DatasetVersionMapper versionMapper,
             DatasetCaseMapper caseMapper,
@@ -81,6 +85,7 @@ public class EvalRunService {
         this.evalScoreMapper = evalScoreMapper;
         this.diffCaseMapper = diffCaseMapper;
         this.diffReportMapper = diffReportMapper;
+        this.gateResultMapper = gateResultMapper;
         this.datasetMapper = datasetMapper;
         this.versionMapper = versionMapper;
         this.caseMapper = caseMapper;
@@ -387,6 +392,8 @@ public class EvalRunService {
                         ErrorCode.INVALID_STATE,
                         "运行中的评测任务无法直接删除，请先取消并等待其进入终态: " + current.name());
             }
+            gateResultMapper.deleteDiffResultsByRunId(runId);
+            gateResultMapper.deleteByScopeAndTarget(GateScope.RUN.name(), runId);
             diffCaseMapper.deleteByRunId(runId);
             diffReportMapper.deleteByRunId(runId);
             traceSpanMapper.deleteByRunId(runId);

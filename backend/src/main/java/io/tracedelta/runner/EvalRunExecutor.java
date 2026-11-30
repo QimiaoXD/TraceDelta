@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -39,6 +40,7 @@ public class EvalRunExecutor {
     private final ExecutorService virtualThreadExecutor;
     private final ObjectMapper objectMapper;
     private final TraceSpanWriter traceSpanWriter;
+    private final ApplicationEventPublisher eventPublisher;
 
     private final ConcurrentHashMap<Long, ActiveRunEntry> activeRuns = new ConcurrentHashMap<>();
 
@@ -51,7 +53,8 @@ public class EvalRunExecutor {
             EvalCaseWorker caseWorker,
             @Qualifier("virtualThreadExecutor") ExecutorService virtualThreadExecutor,
             ObjectMapper objectMapper,
-            TraceSpanWriter traceSpanWriter) {
+            TraceSpanWriter traceSpanWriter,
+            ApplicationEventPublisher eventPublisher) {
         this.runMapper = runMapper;
         this.resultMapper = resultMapper;
         this.attemptMapper = attemptMapper;
@@ -61,6 +64,7 @@ public class EvalRunExecutor {
         this.virtualThreadExecutor = virtualThreadExecutor;
         this.objectMapper = objectMapper;
         this.traceSpanWriter = traceSpanWriter;
+        this.eventPublisher = eventPublisher;
     }
 
     public CompletableFuture<Void> submitRun(Long runId) {
@@ -265,6 +269,10 @@ public class EvalRunExecutor {
         run.setFinishedAt(now);
         run.setUpdatedAt(now);
         runMapper.updateById(run);
+
+        if (run.getGateRuleId() != null && eventPublisher != null) {
+            eventPublisher.publishEvent(new EvalRunFinalizedEvent(runId, run.getGateRuleId()));
+        }
     }
 
     private RunBudgetTracker buildBudgetTrackerFromDb(EvalRunEntity run) {
