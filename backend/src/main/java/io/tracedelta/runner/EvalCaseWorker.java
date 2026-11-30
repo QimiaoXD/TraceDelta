@@ -161,8 +161,15 @@ public class EvalCaseWorker {
             if (response.errorType() == LlmErrorType.NONE) {
                 long scoreStartMs = System.currentTimeMillis();
                 CaseScoreSummary scoreSummary = evaluationOrchestrator.evaluateAndPersist(
-                        run, result, caseSnapshot, response.content());
+                        run, result, caseSnapshot, response.content(), handle);
                 long scoreEndMs = Math.max(scoreStartMs, System.currentTimeMillis());
+                if (scoreSummary.judgeInputTokens() > 0 || scoreSummary.judgeOutputTokens() > 0
+                        || (scoreSummary.judgeCostUsd() != null && scoreSummary.judgeCostUsd().signum() > 0)) {
+                    handle.budgetTracker().recordUsage(
+                            scoreSummary.judgeCostUsd(),
+                            scoreSummary.judgeInputTokens(),
+                            scoreSummary.judgeOutputTokens());
+                }
                 markResultSucceeded(result, response, scoreSummary);
                 if (scoreSummary.totalAssertions() > 0) {
                     emitEvaluatorSpan(traceId, caseRootSpanId, run, result, attemptNo, scoreStartMs, scoreEndMs, scoreSummary);
@@ -272,17 +279,33 @@ public class EvalCaseWorker {
         span.setEvalResultId(result.getId());
         span.setCaseKey(result.getCaseKey());
         span.setAttemptNo(attemptNo);
-        span.setSpanName("eval.score.rules");
+        span.setSpanName(summary.judgeModel() != null ? "eval.score.composite" : "eval.score.rules");
         span.setSpanKind(SpanKind.EVALUATOR.name());
-        span.setStatus(SpanStatus.OK.name());
+        span.setStatus(summary.judgeErrorType() != null ? SpanStatus.ERROR.name() : SpanStatus.OK.name());
         span.setStartTimeMs(startMs);
         span.setEndTimeMs(endMs);
         span.setDurationMs(Math.max(0L, endMs - startMs));
+        if (summary.judgeInputTokens() > 0 || summary.judgeOutputTokens() > 0) {
+            span.setInputTokens(summary.judgeInputTokens());
+            span.setOutputTokens(summary.judgeOutputTokens());
+            span.setEstimatedCostUsd(summary.judgeCostUsd());
+        }
+        if (summary.judgeErrorType() != null) {
+            span.setErrorType(summary.judgeErrorType());
+            span.setErrorMessage(truncate(summary.firstFailedReason()));
+        }
         Map<String, Object> attrs = new LinkedHashMap<>();
         attrs.put("tracedelta.score.conclusion", summary.conclusion().name());
         attrs.put("tracedelta.score.quality", summary.qualityScore());
         attrs.put("tracedelta.score.passed_count", summary.passedAssertions());
         attrs.put("tracedelta.score.total_count", summary.totalAssertions());
+        if (summary.judgeModel() != null) {
+            attrs.put("tracedelta.judge.model", summary.judgeModel());
+            attrs.put("gen_ai.request.model", summary.judgeModel());
+            if (summary.judgeRawScore() != null) {
+                attrs.put("tracedelta.judge.raw_score", summary.judgeRawScore());
+            }
+        }
         if (summary.firstFailedType() != null) {
             attrs.put("tracedelta.score.first_failed_type", summary.firstFailedType());
             attrs.put("tracedelta.score.first_failed_reason", summary.firstFailedReason());

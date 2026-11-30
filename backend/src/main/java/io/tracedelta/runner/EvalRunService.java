@@ -16,6 +16,8 @@ import io.tracedelta.evaluator.EvalScoreView;
 import io.tracedelta.evaluator.EvaluationConfigSnapshot;
 import io.tracedelta.evaluator.EvaluatorBreakdownView;
 import io.tracedelta.gate.GateResultMapper;
+import io.tracedelta.gate.GateRuleEntity;
+import io.tracedelta.gate.GateRuleMapper;
 import io.tracedelta.gate.GateScope;
 import io.tracedelta.provider.ProviderConfigEntity;
 import io.tracedelta.provider.ProviderService;
@@ -47,6 +49,7 @@ public class EvalRunService {
     private final EvalScoreMapper evalScoreMapper;
     private final EvalDiffCaseMapper diffCaseMapper;
     private final EvalDiffReportMapper diffReportMapper;
+    private final GateRuleMapper gateRuleMapper;
     private final GateResultMapper gateResultMapper;
     private final DatasetMapper datasetMapper;
     private final DatasetVersionMapper versionMapper;
@@ -67,6 +70,7 @@ public class EvalRunService {
             EvalScoreMapper evalScoreMapper,
             EvalDiffCaseMapper diffCaseMapper,
             EvalDiffReportMapper diffReportMapper,
+            GateRuleMapper gateRuleMapper,
             GateResultMapper gateResultMapper,
             DatasetMapper datasetMapper,
             DatasetVersionMapper versionMapper,
@@ -85,6 +89,7 @@ public class EvalRunService {
         this.evalScoreMapper = evalScoreMapper;
         this.diffCaseMapper = diffCaseMapper;
         this.diffReportMapper = diffReportMapper;
+        this.gateRuleMapper = gateRuleMapper;
         this.gateResultMapper = gateResultMapper;
         this.datasetMapper = datasetMapper;
         this.versionMapper = versionMapper;
@@ -202,8 +207,26 @@ public class EvalRunService {
                 ? dataset.getName() + " v" + version.getVersionNo() + " · " + (targetType == TargetType.HTTP ? targetDisplayName : modelDisplay)
                 : request.name().trim();
 
+        if (request.gateRuleId() != null) {
+            GateRuleEntity gateRule = gateRuleMapper.selectById(request.gateRuleId());
+            if (gateRule == null) {
+                throw new BizException(ErrorCode.NOT_FOUND, "门禁规则不存在: " + request.gateRuleId());
+            }
+            if (!GateScope.RUN.name().equals(gateRule.getScope())) {
+                throw new BizException(ErrorCode.VALIDATION_ERROR, "所选门禁规则作用域必须为 RUN");
+            }
+        }
+
         boolean ruleEvalEnabled = request.ruleEvalEnabled() == null || Boolean.TRUE.equals(request.ruleEvalEnabled());
-        String evaluatorConfigSnapshotJson = writeJson(new EvaluationConfigSnapshot(ruleEvalEnabled));
+        boolean llmJudgeEnabled = Boolean.TRUE.equals(request.llmJudgeEnabled());
+        EvaluationConfigSnapshot evalSnapshot = buildEvaluationConfigSnapshot(
+                ruleEvalEnabled,
+                llmJudgeEnabled,
+                request.judgeProviderId(),
+                request.judgeModel(),
+                request.judgePromptTemplate(),
+                request.judgePassMinRawScore());
+        String evaluatorConfigSnapshotJson = writeJson(evalSnapshot);
         String targetSnapshotJson = writeJson(targetSnapshot);
         final Long finalProviderId = providerId;
         final Long finalHttpTargetId = httpTargetId;
@@ -251,6 +274,8 @@ public class EvalRunService {
             run.setTraceIncomplete(false);
             run.setTraceDroppedCount(0);
             run.setRuleEvalEnabled(ruleEvalEnabled);
+            run.setLlmJudgeEnabled(llmJudgeEnabled);
+            run.setGateRuleId(request.gateRuleId());
             run.setEvaluatorConfigSnapshotJson(evaluatorConfigSnapshotJson);
             run.setScoredCases(0);
             run.setPassedCases(0);
@@ -404,6 +429,37 @@ public class EvalRunService {
                     .eq(EvalResultEntity::getRunId, runId));
             runMapper.deleteById(runId);
         });
+    }
+
+    private EvaluationConfigSnapshot buildEvaluationConfigSnapshot(
+            boolean ruleEvalEnabled,
+            boolean llmJudgeEnabled,
+            Long judgeProviderId,
+            String judgeModel,
+            String judgePromptTemplate,
+            Integer judgePassMinRawScore) {
+        if (!llmJudgeEnabled) {
+            return new EvaluationConfigSnapshot(ruleEvalEnabled);
+        }
+        if (judgeProviderId == null) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "启用 LLM-as-a-Judge 必须指定 judgeProviderId");
+        }
+        if (judgePassMinRawScore != null && (judgePassMinRawScore < 1 || judgePassMinRawScore > 5)) {
+            throw new BizException(ErrorCode.VALIDATION_ERROR, "judgePassMinRawScore 必须在 1 到 5 之间");
+        }
+        ProviderConfigEntity judgeProvider = providerService.getEntity(judgeProviderId);
+        String resolvedJudgeModel = isBlank(judgeModel) ? judgeProvider.getDefaultModel() : judgeModel.trim();
+        return EvaluationConfigSnapshot.withJudge(
+                ruleEvalEnabled,
+                judgeProvider.getId(),
+                judgeProvider.getName(),
+                ProviderType.valueOf(judgeProvider.getProviderType()),
+                judgeProvider.getBaseUrl(),
+                resolvedJudgeModel,
+                judgeProvider.getPricingJson(),
+                judgeProvider.getMockConfigJson(),
+                isBlank(judgePromptTemplate) ? null : judgePromptTemplate.trim(),
+                judgePassMinRawScore);
     }
 
     private EvalRunEntity getRunOrThrow(Long runId) {
