@@ -5,7 +5,7 @@
 > Automated regression testing, quality gate, and execution-trace diagnosis for LLM / RAG applications.  
 > 面向 Java 企业级 AI 应用的轻量化、可恢复、可复现、可追溯自动化质量保障平台。
 
-**当前进度：M1–M5（全部 P0 + P1 核心闭环）已完成并合入 `main`**（后端 206 个常规单元测试 + E1–E4 本机基准套件 + E5 真实 DeepSeek 对照实测、Flyway 迁移至 `V7`，Vue 3 控制台全模块交付，GitHub Actions CI 自动验证）。
+**当前进度：M1–M5（全部 P0 + P1 核心闭环 + 审计加固）已完成并合入 `main`**（后端 216 个常规单元测试 + E1–E4 本机基准套件 + E5 严格对照实验框架、Flyway 迁移至 `V8`，Vue 3 控制台全模块交付，GitHub Actions CI 自动验证）。
 
 > **诚实声明**：下方所有性能与质量指标均来自 2026-12-01 在明确硬件/JVM 环境下的真实可复现采集（见 [docs/experiments/README.md](docs/experiments/README.md)），零预设或编造数据。
 
@@ -113,7 +113,7 @@ docker compose up -d      # 启动 MySQL 8（宿主机端口 13306）与 Redis 7
 
 > 安全提醒：`.env` 已被 `.gitignore` 忽略，**严禁提交任何真实主密钥或上游 API Key**。
 
-### 2）启动后端（`:8080`，自动执行 Flyway `V1`–`V7` 迁移）
+### 2）启动后端（`:8080`，自动执行 Flyway `V1`–`V8` 迁移）
 
 ```bash
 set -a && source .env && set +a
@@ -135,12 +135,15 @@ npm --prefix frontend run dev
 ### 4）运行自动化测试、毕业论文基准套件与前端构建检查
 
 ```bash
-# 后端全量常规测试（206 tests，默认排除 benchmark，无需外部依赖）
+# 后端全量常规测试（216 tests，默认排除 benchmark / benchmark-live，无需外部网络）
 mvn -f backend/pom.xml test
 
 # 毕业论文 E1–E4 可复现对照基准（quick 冒烟 / 正式采集并写入报告）
 mvn -f backend/pom.xml test -Pbenchmark -Dbenchmark.quick=true
 mvn -f backend/pom.xml test -Pbenchmark -Dbenchmark.writeReport=true
+
+# 毕业论文 E5 严格控制变量付费实测（独立步骤，需临时注入真实 API Key，严禁入库）
+TRACEDELTA_LIVE_API_KEY="your-key" mvn -f backend/pom.xml test -Pbenchmark-live -Dbenchmark.writeReport=true
 
 # 前端 TypeScript 类型检查与生产构建
 npm --prefix frontend run build
@@ -160,19 +163,21 @@ npm --prefix frontend run build
 
 ## 7. 实测数据摘要（2026-12-01 真实采集）
 
-测试环境：Apple Silicon (`aarch64`, 10 核) · OpenJDK 21.0.13.1 · 完整协议与原始自动报告见 [e1-e4-protocol.md](docs/experiments/e1-e4-protocol.md)、[e1-e4-latest.md](docs/experiments/results/e1-e4-latest.md) 与 [e5-deepseek-live-latest.md](docs/experiments/results/e5-deepseek-live-latest.md)。
+测试环境：Apple Silicon (`aarch64`, 10 核) · OpenJDK 21.0.13.1 · 完整协议与原始自动报告见 [e1-e4-protocol.md](docs/experiments/e1-e4-protocol.md)、[e1-e4-latest.md](docs/experiments/results/e1-e4-latest.md) 与历史 E5 组合观测报告 [e5-deepseek-live-latest.md](docs/experiments/results/e5-deepseek-live-latest.md)。
 
-| 实验 | 关键实测结论（真实可复现采集） |
+| 实验 | 关键实测结论（严格标注前提与口径） |
 |---|---|
-| **E1 并发调度与 Trace 写入** | 120 任务 × 25ms 模拟 I/O（3 轮均值）：`VIRTUAL_THREADS(64)` 吞吐 **2060.86 tasks/s**（较串行 34.51 tasks/s 提升约 59.7×），平台线程峰值保持 **26**（`FIXED_THREAD_POOL(32)` 为 47）；300 条 TraceSpan 写入中，有界异步批量主路径耗时 **29.47 ms**（较逐条同步 58.73 ms 约减半，0 丢弃） |
+| **E1 并发调度与 Trace 写入** | 120 任务 × 25ms 模拟 I/O（3 轮均值）：**等并发 32 对照**下，`FIXED_THREAD_POOL(32)` 吞吐 **1018.57 tasks/s**（平台线程峰值 **47**）vs `VIRTUAL_THREADS(32)` 吞吐 **1015.70 tasks/s**（平台线程峰值 **26**，同等吞吐下平台线程减少约 45%）；在模拟 I/O 下并发 64 对串行 1，`VIRTUAL_THREADS(64)` 吞吐 **2060.86 tasks/s**（较串行 34.51 tasks/s 约 **59.7×**，平台线程峰值仍为 **26**）。300 条 TraceSpan 写入中，有界异步批量主路径耗时 **29.47 ms**（较逐条同步 58.73 ms 约减半，0 丢弃） |
 | **E2 限流策略** | 100 请求并发冲击 40 req/s 上游滑动窗：`NO_LIMIT` 429 拒绝率 **60.00%**，`FIXED_RATE` **2.00%**，TraceDelta `TOKEN_BUCKET` **0.00%**（100/100 成功） |
 | **E3 故障恢复** | 50 用例崩溃注入（已完成 25 + 崩溃在途 10 + 待执行 15）：跳过全部 25 条已完成用例（0 重复执行），10 条在途调用 **100% 显式披露 `INTERRUPTED_UNKNOWN`**，恢复耗时 **69.23 ms** |
 | **E4 检索与五维回归诊断** | 内置 24 篇中文语料 × 20 题测试集 Top-3：`BM25` / `HYBRID` 均达 `Hit@3 = 1.00 / Recall@3 = 1.00 / MRR = 1.00`；5 组受控故障注入下，仅二值 Pass/Fail 召回率 **50.00%**，TraceDelta 五维 Regression Diff **Precision 100% / Recall 100%** 并命中 `RAG_MISSING_EXPECTED_DOC` 归因 |
-| **E5 真实 DeepSeek 补充实测** | 使用 `deepseek-chat` 在 20 题中文测试集上对比：裸答通过率 **50.00%**（质量分 0.6750，平均延迟 8840 ms）→ 混合检索 RAG + LLM-as-a-Judge（3 轮重复测量）综合通过率提升至 **93.33% ± 2.36%**（质量分 **0.9750 ± 0.0090**，Judge 均分 **0.9917 ± 0.0059**，平均延迟降至 **1647.3 ± 45.9 ms**）；对历史输出执行 L2 离线重评（`RESCORE`）耗时从 9.92 s 降至 **0.211 s**，目标调用 **0 次**，费用 **$0** |
+| **E5 真实 DeepSeek 历史组合观测（2026-12-01）** | `deepseek-chat` 20 题历史首轮组合实验观测：**「裸答＋规则（1 轮，默认模板）」**通过率 **50.00%**（质量分 0.6750，平均延迟 8840 ms）与 **「RAG＋规则＋Judge（3 轮）」**通过率 **93.33% ± 2.36%**（质量分 0.9750 ± 0.0090，Judge 均分 0.9917 ± 0.0059，平均延迟 1647.3 ± 45.9 ms）；该历史快照采于 V8 用量统一前（当时未计入 Judge Tokens）且两组轮次与评分配置不同，不作单变量因果归因。**下一次严格对照采集**（同规则、同模型、同 3 轮 A/B + 单独测 Judge 增量 C 组 + 目标/Judge 分项账本）已完成实现并通过零费用 Mock 流程验证（[RealLlmExperimentPipelineTest.java](backend/src/test/java/io/tracedelta/benchmark/RealLlmExperimentPipelineTest.java)），付费跑数作为独立命令按需执行 |
 
 ---
 
 ## 8. 工程边界与一致性说明
 
 - **外部调用恢复边界**：已持久化成功的用例**绝不重复调度**，结果通过唯一约束幂等写入；但若上游模型已返回并计费、应用在落库前崩溃，重启恢复会标记 `INTERRUPTED_UNKNOWN` 并受控重试（**At-Least-Once**），平台会在任务看板中显式披露「可能的重复费用」，不承诺对无幂等键外部 API 的 Exactly-Once。
-- **Mock 实验边界**：确定性 Mock 仅用于验证调度并发、限流、重试、崩溃恢复与回归检测等工程机制，不能替代真实大模型的语义质量结论。
+- **预算熔断与费用口径边界**：Run 级用量账本（`eval_usage_record`）统一持久化目标（含重试）、LLM Judge 与外部 Embedding 消耗，重启恢复会完整加载历史已耗预算。预算熔断在超限后**停止派发新用例**，触发瞬间已在途并发执行的请求会自然完成并记账，因此最终累计费用/Tokens 可能略高于预算阈值。费用口径严格区分 `REPORTED`（实报定价）/ `ESTIMATED`（估算定价）/ `KNOWN_ZERO`（已知零费用）/ `UNKNOWN`（缺少定价的外部调用）；`TOTAL_COST_USD` 门禁遇到 `UNKNOWN` 时严格 **Fail-Closed 拦截**。
+- **Diff 严格门禁可比性边界**：DIFF 级门禁强制执行可比性前置校验（共同用例数、同 `case_key` 同 `case_hash` 可比样本数、配对覆盖率默认 100%，以及涉及功能/质量判定时的评分配置兼容性），严格退化计数与通过率差均基于可比交集计算，防止零交集或删减失败用例导致误放行。
+- **Mock 实验边界**：确定性 Mock 仅用于验证调度并发、限流、重试、崩溃恢复、账本计量与回归检测等工程机制，不能替代真实大模型的语义质量结论。

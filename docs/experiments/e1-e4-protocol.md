@@ -114,13 +114,29 @@
 
 ---
 
-## 5. E5：真实大模型补充实测（DeepSeek `deepseek-chat`，3 轮重复测量）
+## 5. E5：真实大模型补充实测
 
-- 详细原始报告：[results/e5-deepseek-live-latest.md](results/e5-deepseek-live-latest.md)
-- 配置：内置 24 篇中文技术语料 × 20 题测试集，`concurrency = 6`，`rateLimitPerSec = 5.0`，生成与 LLM-as-a-Judge 共享同一渠道令牌桶。
+### 5.1 2026-12-01 历史首轮组合实验观测（留档）
+- 原始历史报告（保留原貌，未篡改）：[results/e5-deepseek-live-latest.md](results/e5-deepseek-live-latest.md)
+- **严谨口径说明**：该次历史采集为「**裸答＋规则（1 轮，因旧脚本误传 `promptTemplate` 而实际使用默认模板）**」与「**RAG＋规则＋Judge（3 轮）**」的组合观测值，且采于 V8 统一用量账本上线前（当时未将 Judge Tokens 计入 Run 总计），因此**仅作为早期端到端观测留档，不直接用作单变量因果结论**。
 
-| 实验组 | 综合通过率 | 平均质量分 | Judge 通过率 / 均分 | 平均延迟 (ms) | P95 延迟 (ms) | 总 Tokens | 端到端耗时 (s) |
-|---|---:|---:|---|---:|---:|---:|---:|
-| Bare PROMPT（无检索基线，1 轮） | 0.5000 | 0.6750 | — | 8840 | 12766 | 24773 | 35.75 |
-| RAG HYBRID + Judge（3 轮均值 ± 标准差） | **0.9333 ± 0.0236** | **0.9750 ± 0.0090** | **1.0000 / 0.9917 ± 0.0059** | **1647.3 ± 45.9** | **2328.3 ± 223.0** | **13870 ± 80** | **10.19 ± 0.46** |
-| L2 离线重评 `RESCORE`（复用第 1 轮历史输出） | 0.9000（纯规则） | 0.9500 | — | — | — | **0**（\$0） | **0.211**（提速约 47×） |
+| 历史组合观测组 | 轮次 | 综合通过率 | 平均质量分 | Judge 通过率 / 均分 | 平均延迟 (ms) | 目标 Tokens（未含 Judge） |
+|---|---:|---:|---:|---|---:|---:|
+| Bare PROMPT＋规则（默认模板） | 1 | 0.5000 | 0.6750 | — | 8840 | 24773 |
+| RAG HYBRID＋规则＋Judge | 3 | 0.9333 ± 0.0236 | 0.9750 ± 0.0090 | 1.0000 / 0.9917 ± 0.0059 | 1647.3 ± 45.9 | 13870 ± 80 |
+
+### 5.2 修订版 E5 严格控制变量对照协议（待按需付费重采）
+- 实验脚本：[RealLlmExperimentTest.java](../../backend/src/test/java/io/tracedelta/benchmark/RealLlmExperimentTest.java)（已通过零费用 Mock 流程测试 [RealLlmExperimentPipelineTest.java](../../backend/src/test/java/io/tracedelta/benchmark/RealLlmExperimentPipelineTest.java) 校验：`userPromptTemplate` 快照生效、A/B 评分配置兼容、V8 目标/Judge 分项账本一致、`RESCORE` `KNOWN_ZERO` 准确）。
+- 付费采集命令（独立执行步骤，结果输出至 `docs/experiments/results/e5-controlled-live-latest.md`）：
+  ```bash
+  TRACEDELTA_LIVE_API_KEY="your-api-key" \
+    mvn -f backend/pom.xml test -Pbenchmark-live -Dbenchmark.writeReport=true
+  ```
+
+| 实验组 | 轮次 | 评分配置 | 综合通过率 | 平均质量分 | 目标 Tokens | Judge Tokens | 总费用 ($) / 口径 |
+|---|---:|---|---:|---:|---:|---:|---|
+| A. Bare PROMPT（`userPromptTemplate` 已校验） | 3 | 仅规则 | 待付费重采 | 待付费重采 | 待付费重采 | 0 | 待付费重采 |
+| B. RAG HYBRID（与 A 同规则/同模型/同轮次） | 3 | 仅规则 | 待付费重采 | 待付费重采 | 待付费重采 | 0 | 待付费重采 |
+| C. RAG HYBRID + Judge（单独测 Judge 增量与分项成本） | 3 | 规则 + Judge | 待付费重采 | 待付费重采 | 待付费重采 | 待付费重采 | 待付费重采 |
+| D1. L2 离线重评（纯规则，复用 B 组第 1 轮输出） | 1 | 仅规则 | 待付费重采 | 待付费重采 | 0 | 0 | $0（`KNOWN_ZERO`） |
+| D2. L2 离线重评（规则 + Judge，复用 B 组第 1 轮输出） | 1 | 规则 + Judge | 待付费重采 | 待付费重采 | 0 | 待付费重采 | 待付费重采 |

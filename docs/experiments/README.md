@@ -36,9 +36,15 @@ mvn -f backend/pom.xml test -Pbenchmark -Dbenchmark.quick=true
 mvn -f backend/pom.xml test -Pbenchmark -Dbenchmark.writeReport=true
 ```
 
-### 真实大模型补充实测模式（E5：OpenAI 兼容接口，默认 DeepSeek）
+### 真实大模型补充实测模式（E5：严格控制变量 A/B/C/D，默认 DeepSeek）
 
-通过临时环境变量注入 API Key（**严禁将密钥写入文件或提交到 Git**）：
+先可用零费用 Mock 验证整套 E5 采集流程（含 `userPromptTemplate` 快照生效、A/B 同口径 Diff 与 V8 目标/Judge 分项计量）：
+
+```bash
+mvn -f backend/pom.xml test -Dtest=RealLlmExperimentPipelineTest
+```
+
+确认流程无误后，再通过临时环境变量注入 API Key 执行付费实测（**严禁将密钥写入文件或提交到 Git**）：
 
 ```bash
 TRACEDELTA_LIVE_API_KEY="your-api-key" \
@@ -49,7 +55,8 @@ TRACEDELTA_LIVE_API_KEY="your-api-key" \
 - 临时构建目录：`backend/target/benchmark-results/`
 - 论文数据目录（仅当指定 `-Dbenchmark.writeReport=true`）：
   - E1–E4 本机基准：[results/e1-e4-latest.md](results/e1-e4-latest.md)
-  - E5 DeepSeek 真实模型 3 轮补充实测：[results/e5-deepseek-live-latest.md](results/e5-deepseek-live-latest.md)
+  - E5 历史组合观测留档（2026-12-01）：[results/e5-deepseek-live-latest.md](results/e5-deepseek-live-latest.md)
+  - E5 修订版严格对照实测输出：`docs/experiments/results/e5-controlled-live-latest.md`
 
 报告顶部会自动记录当前运行的 **时间戳、JVM 版本、OS/Arch、CPU 核心数**，便于论文中完整交代实验环境并支持复核。
 
