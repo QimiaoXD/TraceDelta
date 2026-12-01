@@ -73,6 +73,18 @@ public class RegressionDiffEngine {
         int relReg = 0;
         int relImp = 0;
 
+        int fairFuncReg = 0;
+        int fairQualReg = 0;
+        int fairPerfReg = 0;
+        int fairCostReg = 0;
+        int fairRelReg = 0;
+        int fairBothScored = 0;
+        int fairBasePassed = 0;
+        int fairCandPassed = 0;
+        BigDecimal fairBaseQualSum = BigDecimal.ZERO;
+        BigDecimal fairCandQualSum = BigDecimal.ZERO;
+        int fairBothQualityCount = 0;
+
         List<EvalDiffCaseEntity> diffCases = new ArrayList<>(allKeys.size());
         for (String key : allKeys) {
             EvalResultEntity b = baseByKey.get(key);
@@ -108,6 +120,27 @@ public class RegressionDiffEngine {
                 if (Boolean.TRUE.equals(row.getCostRegressed())) costReg++;
                 if (Boolean.TRUE.equals(row.getReliabilityRegressed())) relReg++;
                 if (Boolean.TRUE.equals(row.getReliabilityImproved())) relImp++;
+
+                if (fair) {
+                    if (Boolean.TRUE.equals(row.getFunctionalRegressed())) fairFuncReg++;
+                    if (Boolean.TRUE.equals(row.getQualityRegressed())) fairQualReg++;
+                    if (Boolean.TRUE.equals(row.getPerformanceRegressed())) fairPerfReg++;
+                    if (Boolean.TRUE.equals(row.getCostRegressed())) fairCostReg++;
+                    if (Boolean.TRUE.equals(row.getReliabilityRegressed())) fairRelReg++;
+
+                    boolean baseScored = isScoredConclusion(b.getScoreConclusion());
+                    boolean candScored = isScoredConclusion(c.getScoreConclusion());
+                    if (baseScored && candScored) {
+                        fairBothScored++;
+                        if (EvalScoreConclusion.PASSED.name().equals(b.getScoreConclusion())) fairBasePassed++;
+                        if (EvalScoreConclusion.PASSED.name().equals(c.getScoreConclusion())) fairCandPassed++;
+                    }
+                    if (b.getQualityScore() != null && c.getQualityScore() != null) {
+                        fairBothQualityCount++;
+                        fairBaseQualSum = fairBaseQualSum.add(b.getQualityScore());
+                        fairCandQualSum = fairCandQualSum.add(c.getQualityScore());
+                    }
+                }
             } else if (b != null) {
                 baseOnly++;
                 diffCases.add(buildSingleSideCase(key, DiffAlignmentStatus.BASE_ONLY, b, null));
@@ -166,6 +199,27 @@ public class RegressionDiffEngine {
         report.setBaseExecFailureRate(computeExecFailureRate(baseRun));
         report.setCandidateExecFailureRate(computeExecFailureRate(candRun));
 
+        BigDecimal pairedCoverageRatio =
+                DiffComparabilitySummary.computePairedCoverageRatio(aligned, fairAligned, baseOnly, candOnly);
+        DiffComparabilitySummary.ScoringCompatibility scoringCompat =
+                DiffComparabilitySummary.evaluateScoringCompatibility(baseRun, candRun, objectMapper);
+
+        BigDecimal fairBasePassRate = fairBothScored > 0
+                ? BigDecimal.valueOf(fairBasePassed).divide(BigDecimal.valueOf(fairBothScored), 4, RoundingMode.HALF_UP)
+                : null;
+        BigDecimal fairCandPassRate = fairBothScored > 0
+                ? BigDecimal.valueOf(fairCandPassed).divide(BigDecimal.valueOf(fairBothScored), 4, RoundingMode.HALF_UP)
+                : null;
+        BigDecimal fairPassRateDelta = subtractNullable(fairCandPassRate, fairBasePassRate);
+
+        BigDecimal fairBaseAvgQuality = fairBothQualityCount > 0
+                ? fairBaseQualSum.divide(BigDecimal.valueOf(fairBothQualityCount), 4, RoundingMode.HALF_UP)
+                : null;
+        BigDecimal fairCandAvgQuality = fairBothQualityCount > 0
+                ? fairCandQualSum.divide(BigDecimal.valueOf(fairBothQualityCount), 4, RoundingMode.HALF_UP)
+                : null;
+        BigDecimal fairAvgQualityDelta = subtractNullable(fairCandAvgQuality, fairBaseAvgQuality);
+
         Map<String, Object> summaryPayload = new LinkedHashMap<>();
         summaryPayload.put("evaluatorDeltas", evaluatorDeltas);
         summaryPayload.put("baseDatasetSnapshot",
@@ -176,6 +230,21 @@ public class RegressionDiffEngine {
         summaryPayload.put("candidateModelSnapshot", candRun.getModelSnapshot());
         summaryPayload.put("baseTraceIncomplete", Boolean.TRUE.equals(baseRun.getTraceIncomplete()));
         summaryPayload.put("candidateTraceIncomplete", Boolean.TRUE.equals(candRun.getTraceIncomplete()));
+        summaryPayload.put("fairMetricsVersion", 1);
+        summaryPayload.put("pairedCoverageRatio", pairedCoverageRatio);
+        summaryPayload.put("scoringConfigCompatible", scoringCompat.compatible());
+        summaryPayload.put("scoringCompatibilityReason", scoringCompat.reason());
+        summaryPayload.put("fairBasePassRate", fairBasePassRate);
+        summaryPayload.put("fairCandidatePassRate", fairCandPassRate);
+        summaryPayload.put("fairPassRateDelta", fairPassRateDelta);
+        summaryPayload.put("fairBaseAvgQualityScore", fairBaseAvgQuality);
+        summaryPayload.put("fairCandidateAvgQualityScore", fairCandAvgQuality);
+        summaryPayload.put("fairAvgQualityScoreDelta", fairAvgQualityDelta);
+        summaryPayload.put("fairFunctionalRegressions", fairAligned > 0 ? fairFuncReg : null);
+        summaryPayload.put("fairQualityRegressions", fairAligned > 0 ? fairQualReg : null);
+        summaryPayload.put("fairPerformanceRegressions", fairAligned > 0 ? fairPerfReg : null);
+        summaryPayload.put("fairCostRegressions", fairAligned > 0 ? fairCostReg : null);
+        summaryPayload.put("fairReliabilityRegressions", fairAligned > 0 ? fairRelReg : null);
         report.setSummaryJson(writeJson(summaryPayload));
         report.setCreatedAt(LocalDateTime.now());
 
@@ -401,6 +470,11 @@ public class RegressionDiffEngine {
     private static boolean isExecUnreliable(String status) {
         return EvalResultStatus.EXEC_FAILED.name().equals(status)
                 || EvalResultStatus.SKIPPED.name().equals(status);
+    }
+
+    private static boolean isScoredConclusion(String conclusion) {
+        return EvalScoreConclusion.PASSED.name().equals(conclusion)
+                || EvalScoreConclusion.FAILED.name().equals(conclusion);
     }
 
     private static BigDecimal subtractNullable(BigDecimal a, BigDecimal b) {

@@ -70,6 +70,9 @@ export interface DiffReportSummary {
   baseAvgQualityScore: number | null
   candidateAvgQualityScore: number | null
   avgQualityScoreDelta: number | null
+  pairedCoverageRatio?: number | null
+  scoringConfigCompatible?: boolean | null
+  fairPassRateDelta?: number | null
   createdAt: string
 }
 
@@ -92,6 +95,17 @@ export interface DiffReportDetail extends DiffReportSummary {
   baseExecFailureRate: number | null
   candidateExecFailureRate: number | null
   evaluatorDeltas: EvaluatorDeltaItem[]
+  scoringCompatibilityReason?: string | null
+  fairBasePassRate?: number | null
+  fairCandidatePassRate?: number | null
+  fairBaseAvgQualityScore?: number | null
+  fairCandidateAvgQualityScore?: number | null
+  fairAvgQualityScoreDelta?: number | null
+  fairFunctionalRegressions?: number | null
+  fairQualityRegressions?: number | null
+  fairPerformanceRegressions?: number | null
+  fairCostRegressions?: number | null
+  fairReliabilityRegressions?: number | null
 }
 
 export interface DiffCaseItem {

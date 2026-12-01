@@ -150,7 +150,8 @@ public class DiffService {
         return diffReportMapper.selectList(
                         new LambdaQueryWrapper<EvalDiffReportEntity>().orderByDesc(EvalDiffReportEntity::getId))
                 .stream()
-                .map(DiffReportSummaryView::fromEntity)
+                .map(e -> DiffReportSummaryView.fromEntity(
+                        e, DiffComparabilitySummary.resolve(e, null, null, objectMapper)))
                 .toList();
     }
 
@@ -300,6 +301,10 @@ public class DiffService {
                 // fall back to safe defaults
             }
         }
+        EvalRunEntity baseRun = e.getBaseRunId() == null ? null : runMapper.selectById(e.getBaseRunId());
+        EvalRunEntity candRun = e.getCandidateRunId() == null ? null : runMapper.selectById(e.getCandidateRunId());
+        DiffComparabilitySummary comp = DiffComparabilitySummary.resolve(e, baseRun, candRun, objectMapper);
+
         return new DiffReportDetailView(
                 e.getId(),
                 e.getName(),
@@ -344,6 +349,20 @@ public class DiffService {
                 e.getBaseExecFailureRate(),
                 e.getCandidateExecFailureRate(),
                 deltas,
+                comp.pairedCoverageRatio(),
+                comp.scoringConfigCompatible(),
+                comp.scoringCompatibilityReason(),
+                comp.fairBasePassRate(),
+                comp.fairCandidatePassRate(),
+                comp.fairPassRateDelta(),
+                comp.fairBaseAvgQualityScore(),
+                comp.fairCandidateAvgQualityScore(),
+                comp.fairAvgQualityScoreDelta(),
+                comp.fairFunctionalRegressions(),
+                comp.fairQualityRegressions(),
+                comp.fairPerformanceRegressions(),
+                comp.fairCostRegressions(),
+                comp.fairReliabilityRegressions(),
                 e.getCreatedAt());
     }
 

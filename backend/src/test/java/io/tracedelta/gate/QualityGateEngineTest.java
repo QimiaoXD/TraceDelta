@@ -2,6 +2,7 @@ package io.tracedelta.gate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.tracedelta.report.DiffComparabilitySummary;
 import io.tracedelta.report.EvalDiffReportEntity;
 import io.tracedelta.runner.EvalRunEntity;
 import java.math.BigDecimal;
@@ -75,6 +76,11 @@ class QualityGateEngineTest {
         EvalDiffReportEntity diff = new EvalDiffReportEntity();
         diff.setId(11L);
         diff.setName("v1 vs v2");
+        diff.setAlignedCases(10);
+        diff.setFairAlignedCases(9);
+        diff.setUnfairCases(1);
+        diff.setBaseOnlyCases(0);
+        diff.setCandidateOnlyCases(0);
         diff.setFunctionalRegressions(2);
         diff.setQualityRegressions(1);
         diff.setPerformanceRegressions(0);
@@ -82,7 +88,14 @@ class QualityGateEngineTest {
         diff.setReliabilityRegressions(0);
         diff.setPassRateDelta(new BigDecimal("-0.1250"));
         diff.setAvgQualityScoreDelta(new BigDecimal("-0.0800"));
-        diff.setUnfairCases(1);
+
+        DiffComparabilitySummary comp = new DiffComparabilitySummary(
+                10, 9, 1, 0, 0,
+                new BigDecimal("0.9000"),
+                true, null,
+                new BigDecimal("0.8889"), new BigDecimal("0.7639"), new BigDecimal("-0.1250"),
+                new BigDecimal("0.9000"), new BigDecimal("0.8200"), new BigDecimal("-0.0800"),
+                2, 1, 0, 0, 0);
 
         List<GateCondition> conditions = List.of(
                 new GateCondition(GateMetric.FUNCTIONAL_REGRESSIONS, GateOperator.LTE, BigDecimal.ZERO),
@@ -90,13 +103,16 @@ class QualityGateEngineTest {
                 new GateCondition(GateMetric.PASS_RATE_DELTA, GateOperator.GTE, new BigDecimal("-0.05")),
                 new GateCondition(GateMetric.UNFAIR_CASES, GateOperator.LTE, BigDecimal.ZERO));
 
-        QualityGateEngine.GateEvaluationOutcome outcome = engine.evaluateDiff(conditions, diff);
+        QualityGateEngine.GateEvaluationOutcome outcome = engine.evaluateDiff(conditions, diff, comp);
         assertThat(outcome.status()).isEqualTo(GateStatus.BLOCKED);
         assertThat(outcome.passedChecks()).isEqualTo(1);
-        assertThat(outcome.failedChecks()).isEqualTo(3);
+        // 3 user conditions failed + 1 strict coverage pre-check failed (9/10 < 1.0)
+        assertThat(outcome.failedChecks()).isEqualTo(4);
         assertThat(outcome.triggers().get(0).passed()).isFalse();
         assertThat(outcome.triggers().get(1).passed()).isTrue();
         assertThat(outcome.triggers().get(2).passed()).isFalse();
         assertThat(outcome.triggers().get(3).passed()).isFalse();
+        assertThat(outcome.triggers().get(4).metric()).isEqualTo(GateMetric.PAIRED_COVERAGE_RATIO);
+        assertThat(outcome.triggers().get(4).passed()).isFalse();
     }
 }

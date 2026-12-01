@@ -308,7 +308,34 @@ onMounted(fetchAll)
         </div>
       </section>
 
-      <!-- Honest Fairness & Alignment Disclosures -->
+      <!-- Honest Fairness, Comparability & Scoring Compatibility Disclosures -->
+      <div
+        v-if="report.pairedCoverageRatio !== null && report.pairedCoverageRatio !== undefined && report.pairedCoverageRatio < 1"
+        class="notice-banner notice-banner--warning"
+        role="status"
+      >
+        <TdIcon name="alert-triangle" :size="16" class="notice-icon" />
+        <div class="notice-content">
+          <strong>
+            严格可比性提示：配对覆盖率为 {{ formatPercent(report.pairedCoverageRatio) }}
+            （共同 {{ report.alignedCases }} 条 / 同 Key 同 Hash 可比 {{ report.fairAlignedCases }} 条 / 哈希变更 {{ report.unfairCases }} 条 / 基准独有 {{ report.baseOnlyCases }} 条 / 候选独有 {{ report.candidateOnlyCases }} 条）
+          </strong>
+          <p>严格 Diff 门禁默认要求 100% 配对覆盖率且退化计数与通过率差仅按可比交集计算，防止删减失败用例或零交集误放行。</p>
+        </div>
+      </div>
+
+      <div
+        v-if="report.scoringConfigCompatible === false"
+        class="notice-banner notice-banner--warning"
+        role="status"
+      >
+        <TdIcon name="alert-triangle" :size="16" class="notice-icon" />
+        <div class="notice-content">
+          <strong>评分配置不兼容：{{ report.scoringCompatibilityReason || '基准与候选使用了不同的评分配置' }}</strong>
+          <p>涉及功能或质量维度的严格 Diff 门禁将自动拦截，请确保两边评分口径一致或通过 L2 离线重评对齐后再对比。</p>
+        </div>
+      </div>
+
       <div v-if="report.unfairCases > 0" class="notice-banner notice-banner--warning" role="status">
         <TdIcon name="alert-triangle" :size="16" class="notice-icon" />
         <div class="notice-content">

@@ -29,9 +29,21 @@ public record DiffReportSummaryView(
         BigDecimal baseAvgQualityScore,
         BigDecimal candidateAvgQualityScore,
         BigDecimal avgQualityScoreDelta,
+        BigDecimal pairedCoverageRatio,
+        Boolean scoringConfigCompatible,
+        BigDecimal fairPassRateDelta,
         LocalDateTime createdAt) {
 
     public static DiffReportSummaryView fromEntity(EvalDiffReportEntity e) {
+        return fromEntity(e, null);
+    }
+
+    public static DiffReportSummaryView fromEntity(EvalDiffReportEntity e, DiffComparabilitySummary comp) {
+        BigDecimal coverage = comp != null
+                ? comp.pairedCoverageRatio()
+                : DiffComparabilitySummary.computePairedCoverageRatio(
+                        nz(e.getAlignedCases()), nz(e.getFairAlignedCases()),
+                        nz(e.getBaseOnlyCases()), nz(e.getCandidateOnlyCases()));
         return new DiffReportSummaryView(
                 e.getId(),
                 e.getName(),
@@ -58,6 +70,13 @@ public record DiffReportSummaryView(
                 e.getBaseAvgQualityScore(),
                 e.getCandidateAvgQualityScore(),
                 e.getAvgQualityScoreDelta(),
+                coverage,
+                comp == null ? null : comp.scoringConfigCompatible(),
+                comp == null ? null : comp.fairPassRateDelta(),
                 e.getCreatedAt());
+    }
+
+    private static int nz(Integer v) {
+        return v == null ? 0 : v;
     }
 }

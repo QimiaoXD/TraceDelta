@@ -18,6 +18,10 @@ export type GateMetric =
   | 'PASS_RATE_DELTA'
   | 'AVG_QUALITY_DELTA'
   | 'UNFAIR_CASES'
+  | 'ALIGNED_CASES'
+  | 'FAIR_ALIGNED_CASES'
+  | 'PAIRED_COVERAGE_RATIO'
+  | 'SCORING_CONFIG_COMPATIBLE'
 
 export interface GateCondition {
   metric: GateMetric
@@ -90,9 +94,13 @@ export const DIFF_GATE_METRICS: { metric: GateMetric; label: string; defaultOp: 
   { metric: 'PERFORMANCE_REGRESSIONS', label: '性能退化用例数', defaultOp: 'LTE', defaultThreshold: 2 },
   { metric: 'COST_REGRESSIONS', label: '成本退化用例数', defaultOp: 'LTE', defaultThreshold: 2 },
   { metric: 'RELIABILITY_REGRESSIONS', label: '可靠性退化用例数', defaultOp: 'LTE', defaultThreshold: 0 },
-  { metric: 'PASS_RATE_DELTA', label: '通过率变化量 (-1~1)', defaultOp: 'GTE', defaultThreshold: -0.05 },
-  { metric: 'AVG_QUALITY_DELTA', label: '平均质量分变化量 (-1~1)', defaultOp: 'GTE', defaultThreshold: -0.05 },
+  { metric: 'PASS_RATE_DELTA', label: '通过率变化量 (-1~1，可比交集)', defaultOp: 'GTE', defaultThreshold: -0.05 },
+  { metric: 'AVG_QUALITY_DELTA', label: '平均质量分变化量 (-1~1，可比交集)', defaultOp: 'GTE', defaultThreshold: -0.05 },
   { metric: 'UNFAIR_CASES', label: '非公平对比用例数', defaultOp: 'LTE', defaultThreshold: 0 },
+  { metric: 'ALIGNED_CASES', label: '共同用例数', defaultOp: 'GTE', defaultThreshold: 1 },
+  { metric: 'FAIR_ALIGNED_CASES', label: '可比样本数（同 Key 同 Hash）', defaultOp: 'GTE', defaultThreshold: 1 },
+  { metric: 'PAIRED_COVERAGE_RATIO', label: '配对覆盖率 (0~1)', defaultOp: 'GTE', defaultThreshold: 1.0 },
+  { metric: 'SCORING_CONFIG_COMPATIBLE', label: '评分配置兼容性 (1=兼容)', defaultOp: 'GTE', defaultThreshold: 1 },
 ]
 
 export async function listGateRulesApi(scope?: GateScope): Promise<GateRuleView[]> {

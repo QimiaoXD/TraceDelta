@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.tracedelta.common.BizException;
 import io.tracedelta.common.ErrorCode;
+import io.tracedelta.report.DiffComparabilitySummary;
 import io.tracedelta.report.EvalDiffReportEntity;
 import io.tracedelta.report.EvalDiffReportMapper;
 import io.tracedelta.runner.EvalRunEntity;
@@ -137,8 +138,12 @@ public class GateService {
             if (diff == null) {
                 throw new BizException(ErrorCode.NOT_FOUND, "回归对比报告不存在: " + request.targetId());
             }
+            EvalRunEntity baseRun = diff.getBaseRunId() == null ? null : runMapper.selectById(diff.getBaseRunId());
+            EvalRunEntity candRun = diff.getCandidateRunId() == null ? null : runMapper.selectById(diff.getCandidateRunId());
+            DiffComparabilitySummary comparability =
+                    DiffComparabilitySummary.resolve(diff, baseRun, candRun, objectMapper);
             targetName = diff.getName();
-            outcome = engine.evaluateDiff(conditions, diff);
+            outcome = engine.evaluateDiff(conditions, diff, comparability);
         }
 
         GateResultEntity entity = new GateResultEntity();
@@ -220,14 +225,16 @@ public class GateService {
 
     private void validateThresholdRange(GateMetric metric, BigDecimal threshold) {
         switch (metric) {
-            case PASS_RATE, AVG_QUALITY_SCORE, EXEC_FAILURE_RATE -> {
+            case PASS_RATE, AVG_QUALITY_SCORE, EXEC_FAILURE_RATE,
+                    PAIRED_COVERAGE_RATIO, SCORING_CONFIG_COMPATIBLE -> {
                 if (threshold.compareTo(BigDecimal.ZERO) < 0 || threshold.compareTo(BigDecimal.ONE) > 0) {
                     throw new BizException(ErrorCode.VALIDATION_ERROR, metric.displayName() + " 阈值必须在 [0, 1] 范围内");
                 }
             }
             case P95_LATENCY_MS, TOTAL_COST_USD,
                     FUNCTIONAL_REGRESSIONS, QUALITY_REGRESSIONS, PERFORMANCE_REGRESSIONS,
-                    COST_REGRESSIONS, RELIABILITY_REGRESSIONS, UNFAIR_CASES -> {
+                    COST_REGRESSIONS, RELIABILITY_REGRESSIONS, UNFAIR_CASES,
+                    ALIGNED_CASES, FAIR_ALIGNED_CASES -> {
                 if (threshold.compareTo(BigDecimal.ZERO) < 0) {
                     throw new BizException(ErrorCode.VALIDATION_ERROR, metric.displayName() + " 阈值不能为负数");
                 }
