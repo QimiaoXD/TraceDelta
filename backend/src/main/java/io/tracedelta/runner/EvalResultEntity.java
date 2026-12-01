@@ -30,6 +30,7 @@ public class EvalResultEntity {
     private Integer inputTokens;
     private Integer outputTokens;
     private BigDecimal estimatedCostUsd;
+    private String costStatus;
     private String errorType;
     private String errorMessage;
     private Integer version;
@@ -78,6 +79,8 @@ public class EvalResultEntity {
     public void setOutputTokens(Integer outputTokens) { this.outputTokens = outputTokens; }
     public BigDecimal getEstimatedCostUsd() { return estimatedCostUsd; }
     public void setEstimatedCostUsd(BigDecimal estimatedCostUsd) { this.estimatedCostUsd = estimatedCostUsd; }
+    public String getCostStatus() { return costStatus; }
+    public void setCostStatus(String costStatus) { this.costStatus = costStatus; }
     public String getErrorType() { return errorType; }
     public void setErrorType(String errorType) { this.errorType = errorType; }
     public String getErrorMessage() { return errorMessage; }

@@ -1,5 +1,6 @@
 package io.tracedelta.runner;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.tracedelta.evaluator.CaseScoreSummary;
 import io.tracedelta.evaluator.EvaluationOrchestrator;
@@ -35,6 +36,7 @@ public class EvalCaseWorker {
 
     private final EvalResultMapper resultMapper;
     private final EvalAttemptMapper attemptMapper;
+    private final EvalUsageRecordMapper usageRecordMapper;
     private final ConcurrencyLimiter concurrencyLimiter;
     private final RateLimiter rateLimiter;
     private final RetryPolicy retryPolicy;
@@ -45,6 +47,7 @@ public class EvalCaseWorker {
     public EvalCaseWorker(
             EvalResultMapper resultMapper,
             EvalAttemptMapper attemptMapper,
+            EvalUsageRecordMapper usageRecordMapper,
             ConcurrencyLimiter concurrencyLimiter,
             RateLimiter rateLimiter,
             RetryPolicy retryPolicy,
@@ -53,6 +56,7 @@ public class EvalCaseWorker {
             EvaluationOrchestrator evaluationOrchestrator) {
         this.resultMapper = resultMapper;
         this.attemptMapper = attemptMapper;
+        this.usageRecordMapper = usageRecordMapper;
         this.concurrencyLimiter = concurrencyLimiter;
         this.rateLimiter = rateLimiter;
         this.retryPolicy = retryPolicy;
@@ -108,6 +112,7 @@ public class EvalCaseWorker {
 
             LlmResponse response;
             List<SpanDraft> childSpans = List.of();
+            List<TargetExecutionResult.AuxiliaryUsage> auxUsages = List.of();
             EvalAttemptEntity attempt = null;
             String attemptSpanId = TraceIdGenerator.newSpanId();
             long attemptStartMs = System.currentTimeMillis();
@@ -142,6 +147,7 @@ public class EvalCaseWorker {
                         new TargetExecutionContext(targetConfig, caseSnapshot, attemptNo, requestTimeout));
                 response = execResult.response();
                 childSpans = execResult.spans();
+                auxUsages = execResult.auxiliaryUsages();
             } catch (Exception ex) {
                 log.warn("Unexpected target error: runId={} caseKey={} attempt={}", run.getId(), result.getCaseKey(), attemptNo, ex);
                 response = LlmResponse.failure(0L, LlmErrorType.HTTP_ERROR, "Target execution error: " + ex.getMessage());
@@ -153,6 +159,34 @@ public class EvalCaseWorker {
             finalizeAttempt(attempt, response);
             emitAttemptAndChildSpans(traceId, caseRootSpanId, attemptSpanId, run, result, attemptNo, attemptStartMs, attemptEndMs, response, childSpans);
 
+            for (TargetExecutionResult.AuxiliaryUsage aux : auxUsages) {
+                persistUsageRecord(
+                        run.getId(),
+                        result.getId(),
+                        result.getCaseKey(),
+                        attemptNo,
+                        aux.category(),
+                        aux.providerType(),
+                        aux.modelName(),
+                        aux.inputTokens(),
+                        aux.outputTokens(),
+                        aux.costUsd(),
+                        aux.costStatus());
+                handle.budgetTracker().recordUsage(aux.costUsd(), aux.inputTokens(), aux.outputTokens());
+            }
+
+            persistUsageRecord(
+                    run.getId(),
+                    result.getId(),
+                    result.getCaseKey(),
+                    attemptNo,
+                    UsageCategory.TARGET,
+                    targetConfig.providerType() != null ? targetConfig.providerType().name() : run.getTargetType(),
+                    targetConfig.model() != null ? targetConfig.model() : run.getModelSnapshot(),
+                    response.inputTokens(),
+                    response.outputTokens(),
+                    response.estimatedCost(),
+                    response.costStatus());
             handle.budgetTracker().recordUsage(
                     response.estimatedCost(),
                     response.inputTokens(),
@@ -163,8 +197,19 @@ public class EvalCaseWorker {
                 CaseScoreSummary scoreSummary = evaluationOrchestrator.evaluateAndPersist(
                         run, result, caseSnapshot, response.content(), handle);
                 long scoreEndMs = Math.max(scoreStartMs, System.currentTimeMillis());
-                if (scoreSummary.judgeInputTokens() > 0 || scoreSummary.judgeOutputTokens() > 0
-                        || (scoreSummary.judgeCostUsd() != null && scoreSummary.judgeCostUsd().signum() > 0)) {
+                if (scoreSummary.judgeInvoked()) {
+                    persistUsageRecord(
+                            run.getId(),
+                            result.getId(),
+                            result.getCaseKey(),
+                            attemptNo,
+                            UsageCategory.JUDGE,
+                            scoreSummary.judgeProviderType(),
+                            scoreSummary.judgeModel(),
+                            scoreSummary.judgeInputTokens(),
+                            scoreSummary.judgeOutputTokens(),
+                            scoreSummary.judgeCostUsd(),
+                            scoreSummary.judgeCostStatus());
                     handle.budgetTracker().recordUsage(
                             scoreSummary.judgeCostUsd(),
                             scoreSummary.judgeInputTokens(),
@@ -260,14 +305,26 @@ public class EvalCaseWorker {
                     run, result, caseSnapshot, result.getOutputText(), handle);
             long scoreEndMs = Math.max(scoreStartMs, System.currentTimeMillis());
 
-            if (scoreSummary.judgeInputTokens() > 0 || scoreSummary.judgeOutputTokens() > 0
-                    || (scoreSummary.judgeCostUsd() != null && scoreSummary.judgeCostUsd().signum() > 0)) {
+            if (scoreSummary.judgeInvoked()) {
+                persistUsageRecord(
+                        run.getId(),
+                        result.getId(),
+                        result.getCaseKey(),
+                        0,
+                        UsageCategory.JUDGE,
+                        scoreSummary.judgeProviderType(),
+                        scoreSummary.judgeModel(),
+                        scoreSummary.judgeInputTokens(),
+                        scoreSummary.judgeOutputTokens(),
+                        scoreSummary.judgeCostUsd(),
+                        scoreSummary.judgeCostStatus());
                 handle.budgetTracker().recordUsage(
                         scoreSummary.judgeCostUsd(),
                         scoreSummary.judgeInputTokens(),
                         scoreSummary.judgeOutputTokens());
             }
 
+            CaseUsageRollup usage = rollupCaseUsage(result.getId());
             LocalDateTime now = LocalDateTime.now();
             result.setStatus(EvalResultStatus.EXEC_SUCCEEDED.name());
             result.setAttemptCount(0);
@@ -275,9 +332,10 @@ public class EvalCaseWorker {
             result.setQualityScore(scoreSummary.qualityScore());
             result.setAssertionTotal(scoreSummary.totalAssertions());
             result.setAssertionPassed(scoreSummary.passedAssertions());
-            result.setInputTokens(scoreSummary.judgeInputTokens());
-            result.setOutputTokens(scoreSummary.judgeOutputTokens());
-            result.setEstimatedCostUsd(scoreSummary.judgeCostUsd() == null ? BigDecimal.ZERO : scoreSummary.judgeCostUsd());
+            result.setInputTokens(usage.inputTokens());
+            result.setOutputTokens(usage.outputTokens());
+            result.setEstimatedCostUsd(usage.costUsd());
+            result.setCostStatus(usage.costStatus().name());
             result.setErrorType(null);
             result.setErrorMessage(null);
             result.setFinishedAt(now);
@@ -321,6 +379,7 @@ public class EvalCaseWorker {
     }
 
     private void markResultSucceeded(EvalResultEntity result, LlmResponse response, CaseScoreSummary scoreSummary) {
+        CaseUsageRollup usage = rollupCaseUsage(result.getId());
         LocalDateTime now = LocalDateTime.now();
         result.setStatus(EvalResultStatus.EXEC_SUCCEEDED.name());
         result.setScoreConclusion(scoreSummary.conclusion().name());
@@ -330,15 +389,67 @@ public class EvalCaseWorker {
         result.setOutputText(response.content());
         result.setLatencyMs(response.latencyMs());
         result.setTtftMs(response.ttftMs());
-        result.setInputTokens(response.inputTokens());
-        result.setOutputTokens(response.outputTokens());
-        result.setEstimatedCostUsd(response.estimatedCost() == null ? BigDecimal.ZERO : response.estimatedCost());
+        result.setInputTokens(usage.inputTokens());
+        result.setOutputTokens(usage.outputTokens());
+        result.setEstimatedCostUsd(usage.costUsd());
+        result.setCostStatus(usage.costStatus().name());
         result.setErrorType(null);
         result.setErrorMessage(null);
         result.setFinishedAt(now);
         result.setUpdatedAt(now);
         resultMapper.updateById(result);
     }
+
+    private void persistUsageRecord(
+            Long runId,
+            Long resultId,
+            String caseKey,
+            int attemptNo,
+            UsageCategory category,
+            String providerType,
+            String modelName,
+            int inputTokens,
+            int outputTokens,
+            BigDecimal costUsd,
+            CostAccountingStatus costStatus) {
+        CostAccountingStatus resolvedStatus = costStatus == null ? CostAccountingStatus.KNOWN_ZERO : costStatus;
+        EvalUsageRecordEntity rec = new EvalUsageRecordEntity();
+        rec.setRunId(runId);
+        rec.setEvalResultId(resultId);
+        rec.setCaseKey(caseKey);
+        rec.setAttemptNo(attemptNo);
+        rec.setCategory(category.name());
+        rec.setProviderType(providerType);
+        rec.setModelName(modelName);
+        rec.setInputTokens(Math.max(0, inputTokens));
+        rec.setOutputTokens(Math.max(0, outputTokens));
+        rec.setCostUsd(resolvedStatus == CostAccountingStatus.UNKNOWN ? null : (costUsd == null ? BigDecimal.ZERO : costUsd));
+        rec.setCostStatus(resolvedStatus.name());
+        rec.setCreatedAt(LocalDateTime.now());
+        usageRecordMapper.insert(rec);
+    }
+
+    private CaseUsageRollup rollupCaseUsage(Long evalResultId) {
+        List<EvalUsageRecordEntity> rows = usageRecordMapper.selectList(
+                new LambdaQueryWrapper<EvalUsageRecordEntity>()
+                        .eq(EvalUsageRecordEntity::getEvalResultId, evalResultId));
+        if (rows == null || rows.isEmpty()) {
+            return new CaseUsageRollup(0, 0, BigDecimal.ZERO, CostAccountingStatus.KNOWN_ZERO);
+        }
+        int inTok = 0;
+        int outTok = 0;
+        BigDecimal cost = BigDecimal.ZERO;
+        CostAccountingStatus status = CostAccountingStatus.KNOWN_ZERO;
+        for (EvalUsageRecordEntity r : rows) {
+            if (r.getInputTokens() != null) inTok += r.getInputTokens();
+            if (r.getOutputTokens() != null) outTok += r.getOutputTokens();
+            if (r.getCostUsd() != null) cost = cost.add(r.getCostUsd());
+            status = CostAccountingStatus.combine(status, CostAccountingStatus.parseOrNull(r.getCostStatus()));
+        }
+        return new CaseUsageRollup(inTok, outTok, cost, status);
+    }
+
+    private record CaseUsageRollup(int inputTokens, int outputTokens, BigDecimal costUsd, CostAccountingStatus costStatus) {}
 
     private void emitEvaluatorSpan(
             String traceId,
@@ -394,8 +505,13 @@ public class EvalCaseWorker {
     }
 
     private void markResultFailed(EvalResultEntity result, String errorType, String errorMessage) {
+        CaseUsageRollup usage = rollupCaseUsage(result.getId());
         LocalDateTime now = LocalDateTime.now();
         result.setStatus(EvalResultStatus.EXEC_FAILED.name());
+        result.setInputTokens(usage.inputTokens());
+        result.setOutputTokens(usage.outputTokens());
+        result.setEstimatedCostUsd(usage.costUsd());
+        result.setCostStatus(usage.costStatus().name());
         result.setErrorType(errorType);
         result.setErrorMessage(truncate(errorMessage));
         result.setFinishedAt(now);

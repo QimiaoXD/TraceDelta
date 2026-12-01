@@ -176,3 +176,18 @@ export function evaluatorTypeLabel(type: string): string {
   if (type === 'llm_judge') return 'LLM-as-a-Judge'
   return type
 }
+
+export function costAccountingLabel(status?: string | null): string {
+  switch (status) {
+    case 'REPORTED':
+      return '实报定价'
+    case 'ESTIMATED':
+      return '估算定价'
+    case 'KNOWN_ZERO':
+      return '已知零费用'
+    case 'UNKNOWN':
+      return '费用未知'
+    default:
+      return ''
+  }
+}

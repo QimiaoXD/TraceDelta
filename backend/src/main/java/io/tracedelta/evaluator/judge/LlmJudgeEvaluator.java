@@ -11,6 +11,7 @@ import io.tracedelta.provider.llm.LlmErrorType;
 import io.tracedelta.provider.llm.LlmMessage;
 import io.tracedelta.provider.llm.LlmRequest;
 import io.tracedelta.provider.llm.LlmResponse;
+import io.tracedelta.runner.CostAccountingStatus;
 import io.tracedelta.runner.EvalRunEntity;
 import io.tracedelta.runner.RetryPolicy;
 import io.tracedelta.runner.RunControlHandle;
@@ -113,6 +114,7 @@ public class LlmJudgeEvaluator {
         int totalInTokens = 0;
         int totalOutTokens = 0;
         BigDecimal totalCost = BigDecimal.ZERO;
+        CostAccountingStatus totalCostStatus = CostAccountingStatus.KNOWN_ZERO;
         LlmResponse lastResponse = null;
 
         for (int attempt = 1; attempt <= MAX_JUDGE_ATTEMPTS; attempt++) {
@@ -120,8 +122,9 @@ public class LlmJudgeEvaluator {
                     rateLimitKey, ratePerSec, burst, cancelCheck, degradedFlag);
             if (!gotToken) {
                 return LlmJudgeOutcome.failure(
-                        judgeModel, totalLatencyMs, totalInTokens, totalOutTokens, totalCost,
-                        "CANCELLED", "LLM Judge 等待限流令牌时被取消");
+                        judgeModel, totalLatencyMs, totalInTokens, totalOutTokens,
+                        totalCostStatus == CostAccountingStatus.UNKNOWN ? null : totalCost,
+                        "CANCELLED", "LLM Judge 等待限流令牌时被取消", totalCostStatus);
             }
 
             LlmRequest request = new LlmRequest(
@@ -142,6 +145,7 @@ public class LlmJudgeEvaluator {
             totalLatencyMs += lastResponse.latencyMs();
             totalInTokens += lastResponse.inputTokens();
             totalOutTokens += lastResponse.outputTokens();
+            totalCostStatus = CostAccountingStatus.combine(totalCostStatus, lastResponse.costStatus());
             if (lastResponse.estimatedCost() != null) {
                 totalCost = totalCost.add(lastResponse.estimatedCost());
             }
@@ -149,10 +153,11 @@ public class LlmJudgeEvaluator {
             if (lastResponse.errorType() == LlmErrorType.NONE) {
                 LlmJudgeResponseParser.ParsedJudgeVerdict verdict =
                         responseParser.parse(lastResponse.content(), config.effectivePassMinRawScore());
+                BigDecimal finalCost = totalCostStatus == CostAccountingStatus.UNKNOWN ? null : totalCost;
                 if (!verdict.valid()) {
                     return LlmJudgeOutcome.failure(
-                            judgeModel, totalLatencyMs, totalInTokens, totalOutTokens, totalCost,
-                            "PARSE_ERROR", verdict.reason());
+                            judgeModel, totalLatencyMs, totalInTokens, totalOutTokens, finalCost,
+                            "PARSE_ERROR", verdict.reason(), totalCostStatus);
                 }
                 return new LlmJudgeOutcome(
                         verdict.rawScore(),
@@ -163,8 +168,9 @@ public class LlmJudgeEvaluator {
                         totalLatencyMs,
                         totalInTokens,
                         totalOutTokens,
-                        totalCost,
-                        null);
+                        finalCost,
+                        null,
+                        totalCostStatus);
             }
 
             boolean retryable = retryPolicy.isRetryable(lastResponse.errorType(), lastResponse.errorMessage());
@@ -180,7 +186,8 @@ public class LlmJudgeEvaluator {
         String errType = lastResponse == null ? "HTTP_ERROR" : lastResponse.errorType().name();
         String errMsg = lastResponse == null ? "未知错误" : lastResponse.errorMessage();
         return LlmJudgeOutcome.failure(
-                judgeModel, totalLatencyMs, totalInTokens, totalOutTokens, totalCost,
-                errType, "LLM Judge 调用失败 (" + errType + "): " + errMsg);
+                judgeModel, totalLatencyMs, totalInTokens, totalOutTokens,
+                totalCostStatus == CostAccountingStatus.UNKNOWN ? null : totalCost,
+                errType, "LLM Judge 调用失败 (" + errType + "): " + errMsg, totalCostStatus);
     }
 }

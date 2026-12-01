@@ -34,6 +34,7 @@ import TraceWaterfall from '../components/TraceWaterfall.vue'
 import { copyText, formatDateTime, prettyJson } from '../utils/format'
 import {
   attemptStatusMeta,
+  costAccountingLabel,
   formatBudgetReason,
   formatCostUsd,
   formatLatency,
@@ -566,9 +567,8 @@ onBeforeUnmount(() => {
         <div class="notice-content">
           <strong>预算熔断已触发：{{ formatBudgetReason(run.budgetExceededReason) }}</strong>
           <p>
-            系统已停止派发新用例，在途请求自然完成后，共有
-            <span class="mono">{{ run.skippedCases }}</span> 条待执行用例标记为
-            <code class="mono">SKIPPED</code>。
+            系统在超限后已停止派发新用例，共有 <span class="mono">{{ run.skippedCases }}</span> 条待执行用例标记为
+            <code class="mono">SKIPPED</code>。触发瞬间已在途并发执行中的目标/Judge 调用会自然完成并全额计入账本，因此最终累计费用或 Tokens 可能略高于预算上限。
           </p>
         </div>
       </div>
@@ -650,8 +650,22 @@ onBeforeUnmount(() => {
             </strong>
           </div>
           <div class="metric-item">
-            <span class="metric-label">估算费用</span>
-            <strong class="metric-value mono">{{ formatCostUsd(run.totalCostUsd) }}</strong>
+            <span class="metric-label">
+              费用
+              <span v-if="costAccountingLabel(run.costAccountingStatus)" class="metric-sub">
+                ({{ costAccountingLabel(run.costAccountingStatus) }})
+              </span>
+            </span>
+            <strong class="metric-value mono">
+              <template v-if="run.costAccountingStatus === 'UNKNOWN'">未知 (缺少定价)</template>
+              <template v-else>{{ formatCostUsd(run.totalCostUsd) }}</template>
+            </strong>
+            <span
+              v-if="(run.judgeInputTokens ?? 0) > 0 || (run.embeddingInputTokens ?? 0) > 0"
+              class="metric-sub mono"
+            >
+              目标 {{ (run.targetInputTokens ?? 0) + (run.targetOutputTokens ?? 0) }} / Judge {{ (run.judgeInputTokens ?? 0) + (run.judgeOutputTokens ?? 0) }}<template v-if="(run.embeddingInputTokens ?? 0) > 0"> / Emb {{ run.embeddingInputTokens }}</template> tok
+            </span>
           </div>
         </div>
       </section>

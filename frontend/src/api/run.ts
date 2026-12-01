@@ -16,6 +16,7 @@ export type EvalResultStatus =
   | 'SKIPPED'
 
 export type EvalScoreConclusion = 'PASSED' | 'FAILED' | 'UNSCORED'
+export type CostAccountingStatus = 'REPORTED' | 'ESTIMATED' | 'KNOWN_ZERO' | 'UNKNOWN'
 
 export type EvalAttemptStatus =
   | 'RUNNING'
@@ -49,6 +50,15 @@ export interface EvalRunSummary {
   totalInputTokens: number
   totalOutputTokens: number
   totalCostUsd: number
+  costAccountingStatus?: CostAccountingStatus | null
+  targetInputTokens?: number
+  targetOutputTokens?: number
+  targetCostUsd?: number
+  judgeInputTokens?: number
+  judgeOutputTokens?: number
+  judgeCostUsd?: number
+  embeddingInputTokens?: number
+  embeddingCostUsd?: number
   avgLatencyMs: number | null
   p95LatencyMs: number | null
   budgetExceeded: boolean
@@ -106,6 +116,7 @@ export interface EvalResultItem {
   inputTokens: number
   outputTokens: number
   estimatedCostUsd: number
+  costStatus?: CostAccountingStatus | null
   errorType: string | null
   errorMessage: string | null
   startedAt: string | null
@@ -124,6 +135,7 @@ export interface EvalAttemptItem {
   inputTokens: number
   outputTokens: number
   estimatedCostUsd: number
+  costStatus?: CostAccountingStatus | null
   errorType: string | null
   errorMessage: string | null
   startedAt: string

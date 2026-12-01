@@ -1,5 +1,6 @@
 package io.tracedelta.evaluator;
 
+import io.tracedelta.runner.CostAccountingStatus;
 import io.tracedelta.runner.EvalScoreConclusion;
 import java.math.BigDecimal;
 import java.util.List;
@@ -17,7 +18,10 @@ public record CaseScoreSummary(
         int judgeInputTokens,
         int judgeOutputTokens,
         BigDecimal judgeCostUsd,
-        String judgeErrorType) {
+        String judgeErrorType,
+        CostAccountingStatus judgeCostStatus,
+        String judgeProviderType,
+        boolean judgeInvoked) {
 
     public CaseScoreSummary(
             EvalScoreConclusion conclusion,
@@ -40,7 +44,10 @@ public record CaseScoreSummary(
                 0,
                 0,
                 BigDecimal.ZERO,
-                null);
+                null,
+                CostAccountingStatus.KNOWN_ZERO,
+                null,
+                false);
     }
 
     public static CaseScoreSummary unscored() {

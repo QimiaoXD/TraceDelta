@@ -34,6 +34,7 @@ public class EvalRunExecutor {
     private final EvalRunMapper runMapper;
     private final EvalResultMapper resultMapper;
     private final EvalAttemptMapper attemptMapper;
+    private final EvalUsageRecordMapper usageRecordMapper;
     private final TargetRegistry targetRegistry;
     private final ConcurrencyLimiter concurrencyLimiter;
     private final EvalCaseWorker caseWorker;
@@ -48,6 +49,7 @@ public class EvalRunExecutor {
             EvalRunMapper runMapper,
             EvalResultMapper resultMapper,
             EvalAttemptMapper attemptMapper,
+            EvalUsageRecordMapper usageRecordMapper,
             TargetRegistry targetRegistry,
             ConcurrencyLimiter concurrencyLimiter,
             EvalCaseWorker caseWorker,
@@ -58,6 +60,7 @@ public class EvalRunExecutor {
         this.runMapper = runMapper;
         this.resultMapper = resultMapper;
         this.attemptMapper = attemptMapper;
+        this.usageRecordMapper = usageRecordMapper;
         this.targetRegistry = targetRegistry;
         this.concurrencyLimiter = concurrencyLimiter;
         this.caseWorker = caseWorker;
@@ -285,16 +288,29 @@ public class EvalRunExecutor {
     }
 
     private RunBudgetTracker buildBudgetTrackerFromDb(EvalRunEntity run) {
-        List<EvalAttemptEntity> attempts = attemptMapper.selectList(
-                new LambdaQueryWrapper<EvalAttemptEntity>().eq(EvalAttemptEntity::getRunId, run.getId()));
+        List<EvalUsageRecordEntity> usageRecords = usageRecordMapper.selectList(
+                new LambdaQueryWrapper<EvalUsageRecordEntity>().eq(EvalUsageRecordEntity::getRunId, run.getId()));
         BigDecimal initialCost = BigDecimal.ZERO;
         long initialTokens = 0L;
-        for (EvalAttemptEntity a : attempts) {
-            if (a.getEstimatedCostUsd() != null) {
-                initialCost = initialCost.add(a.getEstimatedCostUsd());
+        if (!usageRecords.isEmpty()) {
+            for (EvalUsageRecordEntity u : usageRecords) {
+                if (u.getCostUsd() != null) {
+                    initialCost = initialCost.add(u.getCostUsd());
+                }
+                initialTokens += (u.getInputTokens() == null ? 0L : u.getInputTokens())
+                        + (u.getOutputTokens() == null ? 0L : u.getOutputTokens());
             }
-            initialTokens += (a.getInputTokens() == null ? 0L : a.getInputTokens())
-                    + (a.getOutputTokens() == null ? 0L : a.getOutputTokens());
+        } else {
+            // Backward compatibility for legacy pre-V8 runs / seeded recovery attempts
+            List<EvalAttemptEntity> attempts = attemptMapper.selectList(
+                    new LambdaQueryWrapper<EvalAttemptEntity>().eq(EvalAttemptEntity::getRunId, run.getId()));
+            for (EvalAttemptEntity a : attempts) {
+                if (a.getEstimatedCostUsd() != null) {
+                    initialCost = initialCost.add(a.getEstimatedCostUsd());
+                }
+                initialTokens += (a.getInputTokens() == null ? 0L : a.getInputTokens())
+                        + (a.getOutputTokens() == null ? 0L : a.getOutputTokens());
+            }
         }
         return new RunBudgetTracker(run.getMaxCostUsd(), run.getMaxTotalTokens(), initialCost, initialTokens);
     }
@@ -304,6 +320,8 @@ public class EvalRunExecutor {
                 new LambdaQueryWrapper<EvalResultEntity>().eq(EvalResultEntity::getRunId, runId));
         List<EvalAttemptEntity> attempts = attemptMapper.selectList(
                 new LambdaQueryWrapper<EvalAttemptEntity>().eq(EvalAttemptEntity::getRunId, runId));
+        List<EvalUsageRecordEntity> usageRecords = usageRecordMapper.selectList(
+                new LambdaQueryWrapper<EvalUsageRecordEntity>().eq(EvalUsageRecordEntity::getRunId, runId));
 
         int succeeded = 0;
         int failed = 0;
@@ -346,38 +364,70 @@ public class EvalRunExecutor {
                 ? qualitySum.divide(BigDecimal.valueOf(scored), 4, RoundingMode.HALF_UP)
                 : null;
 
-        long totalIn = 0L;
-        long totalOut = 0L;
-        BigDecimal totalCost = BigDecimal.ZERO;
         int interruptedAttempts = 0;
-        if (attempts.isEmpty()) {
-            for (EvalResultEntity r : results) {
-                if (r.getInputTokens() != null) {
-                    totalIn += r.getInputTokens();
-                }
-                if (r.getOutputTokens() != null) {
-                    totalOut += r.getOutputTokens();
-                }
-                if (r.getEstimatedCostUsd() != null) {
-                    totalCost = totalCost.add(r.getEstimatedCostUsd());
-                }
-            }
-        } else {
-            for (EvalAttemptEntity a : attempts) {
-                if (a.getInputTokens() != null) {
-                    totalIn += a.getInputTokens();
-                }
-                if (a.getOutputTokens() != null) {
-                    totalOut += a.getOutputTokens();
-                }
-                if (a.getEstimatedCostUsd() != null) {
-                    totalCost = totalCost.add(a.getEstimatedCostUsd());
-                }
-                if (EvalAttemptStatus.INTERRUPTED_UNKNOWN.name().equals(a.getStatus())) {
-                    interruptedAttempts++;
-                }
+        for (EvalAttemptEntity a : attempts) {
+            if (EvalAttemptStatus.INTERRUPTED_UNKNOWN.name().equals(a.getStatus())) {
+                interruptedAttempts++;
             }
         }
+
+        long targetIn = 0L;
+        long targetOut = 0L;
+        BigDecimal targetCost = BigDecimal.ZERO;
+        long judgeIn = 0L;
+        long judgeOut = 0L;
+        BigDecimal judgeCost = BigDecimal.ZERO;
+        long embIn = 0L;
+        BigDecimal embCost = BigDecimal.ZERO;
+        CostAccountingStatus costStatus;
+
+        if (!usageRecords.isEmpty()) {
+            costStatus = CostAccountingStatus.KNOWN_ZERO;
+            for (EvalUsageRecordEntity u : usageRecords) {
+                long inT = u.getInputTokens() == null ? 0L : u.getInputTokens();
+                long outT = u.getOutputTokens() == null ? 0L : u.getOutputTokens();
+                BigDecimal c = u.getCostUsd() == null ? BigDecimal.ZERO : u.getCostUsd();
+                costStatus = CostAccountingStatus.combine(costStatus, CostAccountingStatus.parseOrNull(u.getCostStatus()));
+                if (UsageCategory.JUDGE.name().equals(u.getCategory())) {
+                    judgeIn += inT;
+                    judgeOut += outT;
+                    judgeCost = judgeCost.add(c);
+                } else if (UsageCategory.EMBEDDING.name().equals(u.getCategory())) {
+                    embIn += inT;
+                    embCost = embCost.add(c);
+                } else {
+                    targetIn += inT;
+                    targetOut += outT;
+                    targetCost = targetCost.add(c);
+                }
+            }
+        } else if (!attempts.isEmpty()) {
+            // Backward compatibility for legacy pre-V8 runs / directly-seeded attempts
+            for (EvalAttemptEntity a : attempts) {
+                if (a.getInputTokens() != null) targetIn += a.getInputTokens();
+                if (a.getOutputTokens() != null) targetOut += a.getOutputTokens();
+                if (a.getEstimatedCostUsd() != null) targetCost = targetCost.add(a.getEstimatedCostUsd());
+            }
+            costStatus = targetCost.signum() > 0 ? CostAccountingStatus.ESTIMATED : CostAccountingStatus.KNOWN_ZERO;
+        } else {
+            // Pure rule RESCORE or zero-call run: verified KNOWN_ZERO unless results carry legacy numbers
+            long resIn = 0L;
+            long resOut = 0L;
+            BigDecimal resCost = BigDecimal.ZERO;
+            for (EvalResultEntity r : results) {
+                if (r.getInputTokens() != null) resIn += r.getInputTokens();
+                if (r.getOutputTokens() != null) resOut += r.getOutputTokens();
+                if (r.getEstimatedCostUsd() != null) resCost = resCost.add(r.getEstimatedCostUsd());
+            }
+            targetIn = resIn;
+            targetOut = resOut;
+            targetCost = resCost;
+            costStatus = resCost.signum() > 0 ? CostAccountingStatus.ESTIMATED : CostAccountingStatus.KNOWN_ZERO;
+        }
+
+        long totalIn = targetIn + judgeIn + embIn;
+        long totalOut = targetOut + judgeOut;
+        BigDecimal totalCost = targetCost.add(judgeCost).add(embCost);
 
         Long avgLatency = null;
         Long p95Latency = null;
@@ -406,6 +456,15 @@ public class EvalRunExecutor {
                 totalIn,
                 totalOut,
                 totalCost,
+                costStatus.name(),
+                targetIn,
+                targetOut,
+                targetCost,
+                judgeIn,
+                judgeOut,
+                judgeCost,
+                embIn,
+                embCost,
                 avgLatency,
                 p95Latency,
                 interruptedAttempts);
@@ -425,6 +484,15 @@ public class EvalRunExecutor {
         run.setTotalInputTokens(stats.totalInputTokens);
         run.setTotalOutputTokens(stats.totalOutputTokens);
         run.setTotalCostUsd(stats.totalCostUsd);
+        run.setCostAccountingStatus(stats.costAccountingStatus);
+        run.setTargetInputTokens(stats.targetInputTokens);
+        run.setTargetOutputTokens(stats.targetOutputTokens);
+        run.setTargetCostUsd(stats.targetCostUsd);
+        run.setJudgeInputTokens(stats.judgeInputTokens);
+        run.setJudgeOutputTokens(stats.judgeOutputTokens);
+        run.setJudgeCostUsd(stats.judgeCostUsd);
+        run.setEmbeddingInputTokens(stats.embeddingInputTokens);
+        run.setEmbeddingCostUsd(stats.embeddingCostUsd);
         run.setAvgLatencyMs(stats.avgLatencyMs);
         run.setP95LatencyMs(stats.p95LatencyMs);
         run.setInterruptedAttemptCount(stats.interruptedAttempts);
@@ -460,6 +528,15 @@ public class EvalRunExecutor {
             long totalInputTokens,
             long totalOutputTokens,
             BigDecimal totalCostUsd,
+            String costAccountingStatus,
+            long targetInputTokens,
+            long targetOutputTokens,
+            BigDecimal targetCostUsd,
+            long judgeInputTokens,
+            long judgeOutputTokens,
+            BigDecimal judgeCostUsd,
+            long embeddingInputTokens,
+            BigDecimal embeddingCostUsd,
             Long avgLatencyMs,
             Long p95LatencyMs,
             int interruptedAttempts) {}

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.tracedelta.auth.AesGcmEncryptor;
 import io.tracedelta.provider.llm.LlmErrorType;
 import io.tracedelta.provider.llm.LlmResponse;
+import io.tracedelta.runner.CostAccountingStatus;
 import io.tracedelta.target.CaseSnapshot;
 import io.tracedelta.target.EvalTarget;
 import io.tracedelta.target.TargetConfigSnapshot;
@@ -206,11 +207,11 @@ public class HttpTarget implements EvalTarget {
                 llmResponse = LlmResponse.failure(elapsed, LlmErrorType.RATE_LIMITED, "Upstream HTTP status 429");
             } else if (statusCode >= 200 && statusCode < 300) {
                 if (cfg.httpResponseJsonPath() == null || cfg.httpResponseJsonPath().isBlank()) {
-                    llmResponse = LlmResponse.ok(rawBody == null ? "" : rawBody, elapsed, 0, 0, BigDecimal.ZERO);
+                    llmResponse = LlmResponse.ok(rawBody == null ? "" : rawBody, elapsed, 0, 0, null, CostAccountingStatus.UNKNOWN);
                 } else {
                     Optional<String> extracted = jsonPathExtractor.extract(rawBody, cfg.httpResponseJsonPath());
                     if (extracted.isPresent()) {
-                        llmResponse = LlmResponse.ok(extracted.get(), elapsed, 0, 0, BigDecimal.ZERO);
+                        llmResponse = LlmResponse.ok(extracted.get(), elapsed, 0, 0, null, CostAccountingStatus.UNKNOWN);
                     } else {
                         llmResponse = LlmResponse.failure(
                                 elapsed,

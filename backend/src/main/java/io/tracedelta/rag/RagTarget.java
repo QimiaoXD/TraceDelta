@@ -13,6 +13,8 @@ import io.tracedelta.provider.llm.LlmErrorType;
 import io.tracedelta.provider.llm.LlmMessage;
 import io.tracedelta.provider.llm.LlmRequest;
 import io.tracedelta.provider.llm.LlmResponse;
+import io.tracedelta.runner.CostAccountingStatus;
+import io.tracedelta.runner.UsageCategory;
 import io.tracedelta.target.CaseSnapshot;
 import io.tracedelta.target.EvalTarget;
 import io.tracedelta.target.TargetConfigSnapshot;
@@ -140,14 +142,28 @@ public class RagTarget implements EvalTarget {
                 retStartMs,
                 retEndMs,
                 null,
+                retrieval.embeddingInputTokens() > 0 ? retrieval.embeddingInputTokens() : null,
                 null,
-                null,
-                null,
+                retrieval.embeddingCostUsd(),
                 question,
                 formattedContext,
                 retAttrs,
                 null,
                 null));
+
+        List<TargetExecutionResult.AuxiliaryUsage> auxUsages = new ArrayList<>();
+        if (retrieval.embeddingInputTokens() > 0
+                || retrieval.embeddingCostStatus() == CostAccountingStatus.UNKNOWN
+                || (retrieval.embeddingCostUsd() != null && retrieval.embeddingCostUsd().signum() > 0)) {
+            auxUsages.add(new TargetExecutionResult.AuxiliaryUsage(
+                    UsageCategory.EMBEDDING,
+                    retrieval.embeddingProviderType(),
+                    retrieval.embeddingModel(),
+                    retrieval.embeddingInputTokens(),
+                    0,
+                    retrieval.embeddingCostUsd(),
+                    retrieval.embeddingCostStatus()));
+        }
 
         // 2. PROMPT_RENDER step
         long renderStartMs = System.currentTimeMillis();
@@ -227,7 +243,7 @@ public class RagTarget implements EvalTarget {
         LlmResponse response = client.chat(snapshotProvider, apiKeyPlain, request);
         long llmEndMs = Math.max(llmStartMs, System.currentTimeMillis());
         spans.add(buildLlmSpan(cfg, context.attemptNo(), renderedMessagesJson, response, llmStartMs, llmEndMs));
-        return new TargetExecutionResult(response, spans);
+        return new TargetExecutionResult(response, spans, auxUsages);
     }
 
     private SpanDraft buildLlmSpan(

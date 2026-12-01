@@ -2,6 +2,7 @@ package io.tracedelta.gate;
 
 import io.tracedelta.report.DiffComparabilitySummary;
 import io.tracedelta.report.EvalDiffReportEntity;
+import io.tracedelta.runner.CostAccountingStatus;
 import io.tracedelta.runner.EvalRunEntity;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -32,6 +33,18 @@ public class QualityGateEngine {
         List<GateCheckTrigger> triggers = new ArrayList<>(conditions.size());
         int passedCount = 0;
         for (GateCondition c : conditions) {
+            if (c.metric() == GateMetric.TOTAL_COST_USD
+                    && CostAccountingStatus.UNKNOWN.name().equals(run.getCostAccountingStatus())) {
+                triggers.add(new GateCheckTrigger(
+                        c.metric(),
+                        c.operator(),
+                        c.threshold(),
+                        null,
+                        false,
+                        "总费用口径为 UNKNOWN（存在未配置定价的外部调用），严格费用门禁拒绝放行（需 "
+                                + c.operator().symbol() + " " + formatNum(c.threshold()) + "）"));
+                continue;
+            }
             BigDecimal actual = extractRunMetric(c.metric(), run);
             GateCheckTrigger trigger = evaluateSingle(c, actual);
             triggers.add(trigger);
@@ -172,7 +185,12 @@ public class QualityGateEngine {
             case AVG_QUALITY_SCORE -> run.getAvgQualityScore();
             case P95_LATENCY_MS -> run.getP95LatencyMs() == null ? null : BigDecimal.valueOf(run.getP95LatencyMs());
             case EXEC_FAILURE_RATE -> computeExecFailureRate(run);
-            case TOTAL_COST_USD -> run.getTotalCostUsd() == null ? BigDecimal.ZERO : run.getTotalCostUsd();
+            case TOTAL_COST_USD -> {
+                if (CostAccountingStatus.UNKNOWN.name().equals(run.getCostAccountingStatus())) {
+                    yield null;
+                }
+                yield run.getTotalCostUsd();
+            }
             default -> throw new IllegalArgumentException("Metric " + metric + " is not applicable to RUN scope");
         };
     }

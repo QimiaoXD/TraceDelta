@@ -44,6 +44,15 @@ public class EvalRunEntity {
     private Long totalInputTokens;
     private Long totalOutputTokens;
     private BigDecimal totalCostUsd;
+    private String costAccountingStatus;
+    private Long targetInputTokens;
+    private Long targetOutputTokens;
+    private BigDecimal targetCostUsd;
+    private Long judgeInputTokens;
+    private Long judgeOutputTokens;
+    private BigDecimal judgeCostUsd;
+    private Long embeddingInputTokens;
+    private BigDecimal embeddingCostUsd;
     private Long avgLatencyMs;
     private Long p95LatencyMs;
     private Boolean budgetExceeded;
@@ -136,6 +145,24 @@ public class EvalRunEntity {
     public void setTotalOutputTokens(Long totalOutputTokens) { this.totalOutputTokens = totalOutputTokens; }
     public BigDecimal getTotalCostUsd() { return totalCostUsd; }
     public void setTotalCostUsd(BigDecimal totalCostUsd) { this.totalCostUsd = totalCostUsd; }
+    public String getCostAccountingStatus() { return costAccountingStatus; }
+    public void setCostAccountingStatus(String costAccountingStatus) { this.costAccountingStatus = costAccountingStatus; }
+    public Long getTargetInputTokens() { return targetInputTokens; }
+    public void setTargetInputTokens(Long targetInputTokens) { this.targetInputTokens = targetInputTokens; }
+    public Long getTargetOutputTokens() { return targetOutputTokens; }
+    public void setTargetOutputTokens(Long targetOutputTokens) { this.targetOutputTokens = targetOutputTokens; }
+    public BigDecimal getTargetCostUsd() { return targetCostUsd; }
+    public void setTargetCostUsd(BigDecimal targetCostUsd) { this.targetCostUsd = targetCostUsd; }
+    public Long getJudgeInputTokens() { return judgeInputTokens; }
+    public void setJudgeInputTokens(Long judgeInputTokens) { this.judgeInputTokens = judgeInputTokens; }
+    public Long getJudgeOutputTokens() { return judgeOutputTokens; }
+    public void setJudgeOutputTokens(Long judgeOutputTokens) { this.judgeOutputTokens = judgeOutputTokens; }
+    public BigDecimal getJudgeCostUsd() { return judgeCostUsd; }
+    public void setJudgeCostUsd(BigDecimal judgeCostUsd) { this.judgeCostUsd = judgeCostUsd; }
+    public Long getEmbeddingInputTokens() { return embeddingInputTokens; }
+    public void setEmbeddingInputTokens(Long embeddingInputTokens) { this.embeddingInputTokens = embeddingInputTokens; }
+    public BigDecimal getEmbeddingCostUsd() { return embeddingCostUsd; }
+    public void setEmbeddingCostUsd(BigDecimal embeddingCostUsd) { this.embeddingCostUsd = embeddingCostUsd; }
     public Long getAvgLatencyMs() { return avgLatencyMs; }
     public void setAvgLatencyMs(Long avgLatencyMs) { this.avgLatencyMs = avgLatencyMs; }
     public Long getP95LatencyMs() { return p95LatencyMs; }

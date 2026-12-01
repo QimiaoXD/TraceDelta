@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.tracedelta.evaluator.EvalScoreEntity;
 import io.tracedelta.evaluator.EvaluatorBreakdownRow;
+import io.tracedelta.runner.CostAccountingStatus;
 import io.tracedelta.runner.EvalResultEntity;
 import io.tracedelta.runner.EvalResultStatus;
 import io.tracedelta.runner.EvalRunEntity;
@@ -230,6 +231,8 @@ public class RegressionDiffEngine {
         summaryPayload.put("candidateModelSnapshot", candRun.getModelSnapshot());
         summaryPayload.put("baseTraceIncomplete", Boolean.TRUE.equals(baseRun.getTraceIncomplete()));
         summaryPayload.put("candidateTraceIncomplete", Boolean.TRUE.equals(candRun.getTraceIncomplete()));
+        summaryPayload.put("baseCostAccountingStatus", baseRun.getCostAccountingStatus());
+        summaryPayload.put("candidateCostAccountingStatus", candRun.getCostAccountingStatus());
         summaryPayload.put("fairMetricsVersion", 1);
         summaryPayload.put("pairedCoverageRatio", pairedCoverageRatio);
         summaryPayload.put("scoringConfigCompatible", scoringCompat.compatible());
@@ -340,13 +343,17 @@ public class RegressionDiffEngine {
                 tokReg = tokDelta >= t.tokenMinDelta() && cTok > 0;
             }
 
-            BigDecimal costDelta = cCost.subtract(bCost);
-            if (bCost.compareTo(BigDecimal.ZERO) > 0) {
-                costRatio = cCost.divide(bCost, 4, RoundingMode.HALF_UP);
-                usdReg = costDelta.compareTo(t.costMinDeltaUsd()) >= 0
-                        && costRatio.compareTo(t.costRatioThreshold()) >= 0;
-            } else {
-                usdReg = costDelta.compareTo(t.costMinDeltaUsd()) >= 0 && cCost.compareTo(BigDecimal.ZERO) > 0;
+            boolean costComparable = !CostAccountingStatus.UNKNOWN.name().equals(b.getCostStatus())
+                    && !CostAccountingStatus.UNKNOWN.name().equals(c.getCostStatus());
+            if (costComparable) {
+                BigDecimal costDelta = cCost.subtract(bCost);
+                if (bCost.compareTo(BigDecimal.ZERO) > 0) {
+                    costRatio = cCost.divide(bCost, 4, RoundingMode.HALF_UP);
+                    usdReg = costDelta.compareTo(t.costMinDeltaUsd()) >= 0
+                            && costRatio.compareTo(t.costRatioThreshold()) >= 0;
+                } else {
+                    usdReg = costDelta.compareTo(t.costMinDeltaUsd()) >= 0 && cCost.compareTo(BigDecimal.ZERO) > 0;
+                }
             }
         }
         row.setTokenRatio(tokRatio);

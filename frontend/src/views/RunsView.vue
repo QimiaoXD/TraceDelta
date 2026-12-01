@@ -940,6 +940,9 @@ onBeforeUnmount(() => {
               <el-input v-model="form.maxTotalTokens" placeholder="例如 50000" />
             </el-form-item>
           </div>
+          <p style="margin: -6px 0 10px; font-size: 12px; color: var(--td-text-secondary)">
+            预算熔断口径：累计用量（含目标、重试、LLM Judge 与外部 Embedding）达到上限后停止派发新用例；已在途并发调用会自然完成，最终累计值可能略超阈值。
+          </p>
           <p class="form-hint">
             达到预算上限后将停止派发新用例，在途请求自然完成，剩余待执行用例标记为 SKIPPED（预算熔断）。
           </p>

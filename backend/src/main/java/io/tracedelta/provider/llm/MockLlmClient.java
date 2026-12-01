@@ -3,6 +3,7 @@ package io.tracedelta.provider.llm;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.tracedelta.provider.ProviderConfigEntity;
+import io.tracedelta.runner.CostAccountingStatus;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.ByteBuffer;
@@ -67,7 +68,10 @@ public class MockLlmClient implements LlmClient {
         int inputTokens = estimateInputTokens(request);
         int outputTokens = estimateTokens(outputText);
         BigDecimal cost = computeCost(provider.getPricingJson(), inputTokens, outputTokens);
-        return LlmResponse.ok(outputText, elapsedMs(startNanos), inputTokens, outputTokens, cost);
+        CostAccountingStatus costStatus = (provider.getPricingJson() != null && !provider.getPricingJson().isBlank() && cost.signum() > 0)
+                ? CostAccountingStatus.ESTIMATED
+                : CostAccountingStatus.KNOWN_ZERO;
+        return LlmResponse.ok(outputText, elapsedMs(startNanos), inputTokens, outputTokens, cost, costStatus);
     }
 
     private String resolveBaseAnswer(LlmRequest request) {

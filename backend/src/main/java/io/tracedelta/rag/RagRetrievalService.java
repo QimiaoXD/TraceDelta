@@ -6,6 +6,8 @@ import io.tracedelta.common.ErrorCode;
 import io.tracedelta.provider.ProviderConfigEntity;
 import io.tracedelta.provider.ProviderService;
 import io.tracedelta.provider.ProviderType;
+import io.tracedelta.runner.CostAccountingStatus;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -97,14 +99,24 @@ public class RagRetrievalService {
                 : Map.of();
 
         Map<Long, Double> vectorScores = Map.of();
+        int embInputTokens = 0;
+        BigDecimal embCostUsd = BigDecimal.ZERO;
+        CostAccountingStatus embCostStatus = CostAccountingStatus.KNOWN_ZERO;
+        String embProviderType = null;
+        String embModelUsed = null;
         if (effectiveMode == RetrievalMode.VECTOR || effectiveMode == RetrievalMode.HYBRID) {
             Long effEmbProviderId = embeddingProviderId != null ? embeddingProviderId : corpus.getEmbeddingProviderId();
             String effEmbModel = (embeddingModel != null && !embeddingModel.isBlank())
                     ? embeddingModel
                     : corpus.getEmbeddingModel();
-            float[] queryVec = embedQuery(query, effEmbProviderId, effEmbModel);
-            Map<Long, float[]> chunkVecs = parseChunkVectors(chunks, queryVec.length);
-            vectorScores = vectorRetriever.scoreAll(queryVec, chunks, chunkVecs);
+            QueryEmbedOutcome embedded = embedQueryWithUsage(query, effEmbProviderId, effEmbModel);
+            embInputTokens = embedded.inputTokens();
+            embCostUsd = embedded.costUsd();
+            embCostStatus = embedded.costStatus();
+            embProviderType = embedded.providerType();
+            embModelUsed = embedded.modelName();
+            Map<Long, float[]> chunkVecs = parseChunkVectors(chunks, embedded.vector().length);
+            vectorScores = vectorRetriever.scoreAll(embedded.vector(), chunks, chunkVecs);
         }
 
         Map<Long, Double> finalScores = switch (effectiveMode) {
@@ -154,7 +166,12 @@ public class RagRetrievalService {
                 ir == null ? List.of() : ir.missingDocIds(),
                 ir == null ? null : ir.hitAtK(),
                 ir == null ? null : ir.recallAtK(),
-                ir == null ? null : ir.mrr());
+                ir == null ? null : ir.mrr(),
+                embInputTokens,
+                embCostUsd,
+                embCostStatus,
+                embProviderType,
+                embModelUsed);
     }
 
     public static IrMetrics computeIrMetrics(List<String> retrievedDocIdsOrdered, List<String> expectedDocIds) {
@@ -196,18 +213,37 @@ public class RagRetrievalService {
         return new IrMetrics(hitAtK, round4(recallAtK), round4(mrr), missing);
     }
 
-    private float[] embedQuery(String query, Long providerId, String model) {
+    private record QueryEmbedOutcome(
+            float[] vector,
+            int inputTokens,
+            BigDecimal costUsd,
+            CostAccountingStatus costStatus,
+            String providerType,
+            String modelName) {}
+
+    private QueryEmbedOutcome embedQueryWithUsage(String query, Long providerId, String model) {
         if (providerId == null) {
-            return mockEmbeddingClient.embed(query);
+            return new QueryEmbedOutcome(
+                    mockEmbeddingClient.embed(query), 0, BigDecimal.ZERO, CostAccountingStatus.KNOWN_ZERO,
+                    ProviderType.MOCK.name(), "mock-embedding-128d");
         }
         ProviderConfigEntity provider = providerService.getEntity(providerId);
         if (ProviderType.MOCK.name().equals(provider.getProviderType())) {
-            return mockEmbeddingClient.embed(query);
+            return new QueryEmbedOutcome(
+                    mockEmbeddingClient.embed(query), 0, BigDecimal.ZERO, CostAccountingStatus.KNOWN_ZERO,
+                    ProviderType.MOCK.name(), provider.getDefaultModel());
         }
         String apiKey = providerService.decryptApiKey(provider);
-        List<float[]> batch = openAiEmbeddingClient.embedBatch(
-                provider, apiKey, model, List.of(query), Duration.ofSeconds(20));
-        return batch.get(0);
+        String effModel = (model == null || model.isBlank()) ? provider.getDefaultModel() : model.trim();
+        EmbeddingClient.EmbeddingBatchResult res = openAiEmbeddingClient.embedBatchWithUsage(
+                provider, apiKey, effModel, List.of(query), Duration.ofSeconds(20));
+        return new QueryEmbedOutcome(
+                res.vectors().get(0),
+                res.inputTokens(),
+                res.costUsd(),
+                res.costStatus(),
+                provider.getProviderType(),
+                effModel);
     }
 
     private Map<Long, float[]> parseChunkVectors(List<RagChunkEntity> chunks, int expectedDim) {

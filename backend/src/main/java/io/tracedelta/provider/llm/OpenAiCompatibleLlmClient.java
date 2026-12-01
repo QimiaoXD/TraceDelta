@@ -3,6 +3,7 @@ package io.tracedelta.provider.llm;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.tracedelta.provider.ProviderConfigEntity;
+import io.tracedelta.runner.CostAccountingStatus;
 import jakarta.annotation.PreDestroy;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -115,15 +116,25 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
             String content = contentNode.asText();
 
             JsonNode usage = root.path("usage");
-            int inputTokens = usage.hasNonNull("prompt_tokens")
+            boolean promptReported = usage.hasNonNull("prompt_tokens");
+            boolean completionReported = usage.hasNonNull("completion_tokens");
+            int inputTokens = promptReported
                     ? usage.get("prompt_tokens").asInt()
                     : estimateInputTokens(request);
-            int outputTokens = usage.hasNonNull("completion_tokens")
+            int outputTokens = completionReported
                     ? usage.get("completion_tokens").asInt()
                     : MockLlmClient.estimateTokens(content);
-            BigDecimal cost = computeCost(pricingJson, inputTokens, outputTokens);
+            BigDecimal cost = computeCostNullable(pricingJson, inputTokens, outputTokens);
+            CostAccountingStatus costStatus;
+            if (cost == null) {
+                costStatus = CostAccountingStatus.UNKNOWN;
+            } else if (promptReported && completionReported) {
+                costStatus = CostAccountingStatus.REPORTED;
+            } else {
+                costStatus = CostAccountingStatus.ESTIMATED;
+            }
 
-            return LlmResponse.ok(content, elapsedMs, inputTokens, outputTokens, cost);
+            return LlmResponse.ok(content, elapsedMs, inputTokens, outputTokens, cost, costStatus);
         } catch (Exception ex) {
             return LlmResponse.failure(elapsedMs, LlmErrorType.MALFORMED_RESPONSE, "Invalid JSON in upstream response");
         }
@@ -181,19 +192,22 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         return chars == 0 ? 0 : (chars + 3) / 4;
     }
 
-    private BigDecimal computeCost(String pricingJson, int inputTokens, int outputTokens) {
+    private BigDecimal computeCostNullable(String pricingJson, int inputTokens, int outputTokens) {
         if (pricingJson == null || pricingJson.isBlank()) {
-            return BigDecimal.ZERO;
+            return null;
         }
         try {
             JsonNode node = objectMapper.readTree(pricingJson);
+            if (!node.isObject() || (!node.hasNonNull("inputPer1k") && !node.hasNonNull("outputPer1k"))) {
+                return null;
+            }
             BigDecimal inRate = node.hasNonNull("inputPer1k") ? node.get("inputPer1k").decimalValue() : BigDecimal.ZERO;
             BigDecimal outRate = node.hasNonNull("outputPer1k") ? node.get("outputPer1k").decimalValue() : BigDecimal.ZERO;
             BigDecimal inCost = BigDecimal.valueOf(inputTokens).multiply(inRate).divide(ONE_THOUSAND, 8, RoundingMode.HALF_UP);
             BigDecimal outCost = BigDecimal.valueOf(outputTokens).multiply(outRate).divide(ONE_THOUSAND, 8, RoundingMode.HALF_UP);
             return inCost.add(outCost).stripTrailingZeros();
         } catch (Exception ex) {
-            return BigDecimal.ZERO;
+            return null;
         }
     }
 

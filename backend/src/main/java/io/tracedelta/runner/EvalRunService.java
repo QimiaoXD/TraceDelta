@@ -52,6 +52,7 @@ public class EvalRunService {
     private final EvalRunMapper runMapper;
     private final EvalResultMapper resultMapper;
     private final EvalAttemptMapper attemptMapper;
+    private final EvalUsageRecordMapper usageRecordMapper;
     private final TraceSpanMapper traceSpanMapper;
     private final EvalScoreMapper evalScoreMapper;
     private final EvalDiffCaseMapper diffCaseMapper;
@@ -75,6 +76,7 @@ public class EvalRunService {
             EvalRunMapper runMapper,
             EvalResultMapper resultMapper,
             EvalAttemptMapper attemptMapper,
+            EvalUsageRecordMapper usageRecordMapper,
             TraceSpanMapper traceSpanMapper,
             EvalScoreMapper evalScoreMapper,
             EvalDiffCaseMapper diffCaseMapper,
@@ -96,6 +98,7 @@ public class EvalRunService {
         this.runMapper = runMapper;
         this.resultMapper = resultMapper;
         this.attemptMapper = attemptMapper;
+        this.usageRecordMapper = usageRecordMapper;
         this.traceSpanMapper = traceSpanMapper;
         this.evalScoreMapper = evalScoreMapper;
         this.diffCaseMapper = diffCaseMapper;
@@ -671,6 +674,7 @@ public class EvalRunService {
             diffReportMapper.deleteByRunId(runId);
             traceSpanMapper.deleteByRunId(runId);
             evalScoreMapper.deleteByRunId(runId);
+            usageRecordMapper.deleteByRunId(runId);
             attemptMapper.delete(new LambdaQueryWrapper<EvalAttemptEntity>()
                     .eq(EvalAttemptEntity::getRunId, runId));
             resultMapper.delete(new LambdaQueryWrapper<EvalResultEntity>()

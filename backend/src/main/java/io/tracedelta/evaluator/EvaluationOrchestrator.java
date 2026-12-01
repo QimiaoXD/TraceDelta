@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.tracedelta.dataset.CaseAssertion;
 import io.tracedelta.evaluator.judge.LlmJudgeEvaluator;
 import io.tracedelta.evaluator.judge.LlmJudgeOutcome;
+import io.tracedelta.runner.CostAccountingStatus;
 import io.tracedelta.runner.EvalResultEntity;
 import io.tracedelta.runner.EvalRunEntity;
 import io.tracedelta.runner.EvalScoreConclusion;
@@ -132,14 +133,22 @@ public class EvaluationOrchestrator {
         int judgeOutTokens = 0;
         BigDecimal judgeCost = BigDecimal.ZERO;
         String judgeErrorType = null;
+        CostAccountingStatus judgeCostStatus = CostAccountingStatus.KNOWN_ZERO;
+        String judgeProviderType = null;
+        boolean judgeInvoked = false;
 
         if (judgeEnabled) {
+            judgeInvoked = true;
+            judgeProviderType = evalConfig.judgeProviderType() == null ? null : evalConfig.judgeProviderType().name();
             LlmJudgeOutcome judge = llmJudgeEvaluator.evaluate(run, evalConfig, snapshot, outputText, handle);
             judgeModel = judge.judgeModel();
             judgeRawScore = judge.rawScore();
             judgeInTokens = judge.inputTokens();
             judgeOutTokens = judge.outputTokens();
-            judgeCost = judge.estimatedCostUsd() == null ? BigDecimal.ZERO : judge.estimatedCostUsd();
+            judgeCostStatus = judge.costStatus() == null ? CostAccountingStatus.KNOWN_ZERO : judge.costStatus();
+            judgeCost = judgeCostStatus == CostAccountingStatus.UNKNOWN
+                    ? null
+                    : (judge.estimatedCostUsd() == null ? BigDecimal.ZERO : judge.estimatedCostUsd());
             judgeErrorType = judge.errorType();
 
             BigDecimal normalizedScore = clampScore(judge.normalizedScore());
@@ -159,6 +168,7 @@ public class EvaluationOrchestrator {
             detail.put("inputTokens", judge.inputTokens());
             detail.put("outputTokens", judge.outputTokens());
             detail.put("estimatedCostUsd", judgeCost);
+            detail.put("costStatus", judgeCostStatus.name());
             if (judge.errorType() != null) {
                 detail.put("errorType", judge.errorType());
             }
@@ -202,7 +212,10 @@ public class EvaluationOrchestrator {
                 judgeInTokens,
                 judgeOutTokens,
                 judgeCost,
-                judgeErrorType);
+                judgeErrorType,
+                judgeCostStatus,
+                judgeProviderType,
+                judgeInvoked);
     }
 
     private EvaluationConfigSnapshot resolveEvalConfig(EvalRunEntity run) {
