@@ -56,7 +56,7 @@ TRACEDELTA_LIVE_API_KEY="your-api-key" \
 - 论文数据目录（仅当指定 `-Dbenchmark.writeReport=true`）：
   - E1–E4 本机基准：[results/e1-e4-latest.md](results/e1-e4-latest.md)
   - E5 历史组合观测留档（2026-12-01）：[results/e5-deepseek-live-latest.md](results/e5-deepseek-live-latest.md)
-  - E5 修订版严格对照实测输出：`docs/experiments/results/e5-controlled-live-latest.md`
+  - E5 修订版严格对照实测报告（2026-12-01，V8 账本）：[results/e5-controlled-live-latest.md](results/e5-controlled-live-latest.md)
 
 报告顶部会自动记录当前运行的 **时间戳、JVM 版本、OS/Arch、CPU 核心数**，便于论文中完整交代实验环境并支持复核。
 

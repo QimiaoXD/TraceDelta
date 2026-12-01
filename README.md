@@ -163,7 +163,7 @@ npm --prefix frontend run build
 
 ## 7. 实测数据摘要（2026-12-01 真实采集）
 
-测试环境：Apple Silicon (`aarch64`, 10 核) · OpenJDK 21.0.13.1 · 完整协议与原始自动报告见 [e1-e4-protocol.md](docs/experiments/e1-e4-protocol.md)、[e1-e4-latest.md](docs/experiments/results/e1-e4-latest.md) 与历史 E5 组合观测报告 [e5-deepseek-live-latest.md](docs/experiments/results/e5-deepseek-live-latest.md)。
+测试环境：Apple Silicon (`aarch64`, 10 核) · OpenJDK 21.0.13.1 · 完整协议与原始自动报告见 [e1-e4-protocol.md](docs/experiments/e1-e4-protocol.md)、[e1-e4-latest.md](docs/experiments/results/e1-e4-latest.md)、E5 严格对照实测报告 [e5-controlled-live-latest.md](docs/experiments/results/e5-controlled-live-latest.md) 与历史组合观测留档 [e5-deepseek-live-latest.md](docs/experiments/results/e5-deepseek-live-latest.md)。
 
 | 实验 | 关键实测结论（严格标注前提与口径） |
 |---|---|
@@ -171,7 +171,7 @@ npm --prefix frontend run build
 | **E2 限流策略** | 100 请求并发冲击 40 req/s 上游滑动窗：`NO_LIMIT` 429 拒绝率 **60.00%**，`FIXED_RATE` **2.00%**，TraceDelta `TOKEN_BUCKET` **0.00%**（100/100 成功） |
 | **E3 故障恢复** | 50 用例崩溃注入（已完成 25 + 崩溃在途 10 + 待执行 15）：跳过全部 25 条已完成用例（0 重复执行），10 条在途调用 **100% 显式披露 `INTERRUPTED_UNKNOWN`**，恢复耗时 **69.23 ms** |
 | **E4 检索与五维回归诊断** | 内置 24 篇中文语料 × 20 题测试集 Top-3：`BM25` / `HYBRID` 均达 `Hit@3 = 1.00 / Recall@3 = 1.00 / MRR = 1.00`；5 组受控故障注入下，仅二值 Pass/Fail 召回率 **50.00%**，TraceDelta 五维 Regression Diff **Precision 100% / Recall 100%** 并命中 `RAG_MISSING_EXPECTED_DOC` 归因 |
-| **E5 真实 DeepSeek 历史组合观测（2026-12-01）** | `deepseek-chat` 20 题历史首轮组合实验观测：**「裸答＋规则（1 轮，默认模板）」**通过率 **50.00%**（质量分 0.6750，平均延迟 8840 ms）与 **「RAG＋规则＋Judge（3 轮）」**通过率 **93.33% ± 2.36%**（质量分 0.9750 ± 0.0090，Judge 均分 0.9917 ± 0.0059，平均延迟 1647.3 ± 45.9 ms）；该历史快照采于 V8 用量统一前（当时未计入 Judge Tokens）且两组轮次与评分配置不同，不作单变量因果归因。**下一次严格对照采集**（同规则、同模型、同 3 轮 A/B + 单独测 Judge 增量 C 组 + 目标/Judge 分项账本）已完成实现并通过零费用 Mock 流程验证（[RealLlmExperimentPipelineTest.java](backend/src/test/java/io/tracedelta/benchmark/RealLlmExperimentPipelineTest.java)），付费跑数作为独立命令按需执行 |
+| **E5 真实 DeepSeek 严格对照实测（2026-12-01，V8 账本）** | `deepseek-chat` 内置 20 题测试集（每组 3 轮，同模型/同规则/同轮次，`userPromptTemplate` 快照已校验）：**A 组（Bare PROMPT 仅规则）**通过率 **45.00% ± 0.00%**（质量分 0.6000，平均延迟 2660.7 ± 63.2 ms，目标 5,889 tokens / \$0.002369 `REPORTED`）；**B 组（RAG HYBRID 仅规则）**通过率 **93.33% ± 2.36%**（质量分 0.9667 ± 0.0118，平均延迟 1798.0 ± 37.2 ms，目标 13,763 tokens / \$0.004394 `REPORTED`），纯 RAG 净增益 **+48.33 个百分点**，A vs B 严格同口径 Diff（`scoringConfigCompatible=true`、覆盖率 100%）通过率 **+50.00%**（`F=0 Q=0 P=3 C=18 R=0`）；**C 组（RAG + 规则 + Judge）**通过率 **93.33% ± 2.36%**（质量分 0.9681 ± 0.0052，Judge 通过率 100% / 均分 0.9708 ± 0.0156），目标 13,792 tokens（\$0.004406）+ Judge 11,401 tokens（\$0.003346）= 总计 **25,193 tokens（\$0.007752 `REPORTED`）**；**D 组（L2 离线 `RESCORE`）**纯规则重评 **0 tokens / \$0（`KNOWN_ZERO`）/ 0.060 s**，规则 + Judge 重评 **0 目标 + 11,432 Judge tokens / \$0.003358（`REPORTED`）/ 3.560 s**（早期首轮组合观测保留于 [e5-deepseek-live-latest.md](docs/experiments/results/e5-deepseek-live-latest.md)） |
 
 ---
 

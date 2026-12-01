@@ -125,18 +125,31 @@
 | Bare PROMPT＋规则（默认模板） | 1 | 0.5000 | 0.6750 | — | 8840 | 24773 |
 | RAG HYBRID＋规则＋Judge | 3 | 0.9333 ± 0.0236 | 0.9750 ± 0.0090 | 1.0000 / 0.9917 ± 0.0059 | 1647.3 ± 45.9 | 13870 ± 80 |
 
-### 5.2 修订版 E5 严格控制变量对照协议（待按需付费重采）
-- 实验脚本：[RealLlmExperimentTest.java](../../backend/src/test/java/io/tracedelta/benchmark/RealLlmExperimentTest.java)（已通过零费用 Mock 流程测试 [RealLlmExperimentPipelineTest.java](../../backend/src/test/java/io/tracedelta/benchmark/RealLlmExperimentPipelineTest.java) 校验：`userPromptTemplate` 快照生效、A/B 评分配置兼容、V8 目标/Judge 分项账本一致、`RESCORE` `KNOWN_ZERO` 准确）。
-- 付费采集命令（独立执行步骤，结果输出至 `docs/experiments/results/e5-controlled-live-latest.md`）：
+### 5.2 修订版 E5 严格控制变量对照实测（2026-12-01 已采集）
+- 实验脚本：[RealLlmExperimentTest.java](../../backend/src/test/java/io/tracedelta/benchmark/RealLlmExperimentTest.java)（零费用 Mock 流程回归测试见 [RealLlmExperimentPipelineTest.java](../../backend/src/test/java/io/tracedelta/benchmark/RealLlmExperimentPipelineTest.java)）。
+- 原始自动报告：[results/e5-controlled-live-latest.md](results/e5-controlled-live-latest.md)（采集时间 `2026-12-01T15:45:38`，`deepseek-chat`，V8 统一用量账本：`inputPer1k=$0.00028`、`outputPer1k=$0.00042`）。
+- 复现命令：
   ```bash
   TRACEDELTA_LIVE_API_KEY="your-api-key" \
     mvn -f backend/pom.xml test -Pbenchmark-live -Dbenchmark.writeReport=true
   ```
 
-| 实验组 | 轮次 | 评分配置 | 综合通过率 | 平均质量分 | 目标 Tokens | Judge Tokens | 总费用 ($) / 口径 |
-|---|---:|---|---:|---:|---:|---:|---|
-| A. Bare PROMPT（`userPromptTemplate` 已校验） | 3 | 仅规则 | 待付费重采 | 待付费重采 | 待付费重采 | 0 | 待付费重采 |
-| B. RAG HYBRID（与 A 同规则/同模型/同轮次） | 3 | 仅规则 | 待付费重采 | 待付费重采 | 待付费重采 | 0 | 待付费重采 |
-| C. RAG HYBRID + Judge（单独测 Judge 增量与分项成本） | 3 | 规则 + Judge | 待付费重采 | 待付费重采 | 待付费重采 | 待付费重采 | 待付费重采 |
-| D1. L2 离线重评（纯规则，复用 B 组第 1 轮输出） | 1 | 仅规则 | 待付费重采 | 待付费重采 | 0 | 0 | $0（`KNOWN_ZERO`） |
-| D2. L2 离线重评（规则 + Judge，复用 B 组第 1 轮输出） | 1 | 规则 + Judge | 待付费重采 | 待付费重采 | 0 | 待付费重采 | 待付费重采 |
+#### 三组严格对照汇总（A / B / C，各 3 轮均值 ± 标准差）
+
+| 实验组 | 轮次 | 评分配置 | 综合通过率 | 平均质量分 | Judge 通过率 / 均分 | 平均延迟 (ms) | 目标 Tokens | Judge Tokens | 总 Tokens | 目标费用 ($) | Judge 费用 ($) | 总费用 ($) / 口径 |
+|---|---:|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---|
+| A. Bare PROMPT（`userPromptTemplate` 已校验） | 3 | 仅规则 | 0.4500 ± 0.0000 | 0.6000 ± 0.0000 | — | 2660.7 ± 63.2 | 5889 | 0 | 5889 | 0.002369 | 0.000000 | 0.002369 (`REPORTED`) |
+| B. RAG HYBRID（与 A 同规则/同模型/同轮次） | 3 | 仅规则 | 0.9333 ± 0.0236 | 0.9667 ± 0.0118 | — | 1798.0 ± 37.2 | 13763 | 0 | 13763 | 0.004394 | 0.000000 | 0.004394 (`REPORTED`) |
+| C. RAG HYBRID（隔离 Judge 增量与分项成本） | 3 | 规则 + Judge | 0.9333 ± 0.0236 | 0.9681 ± 0.0052 | 1.0000 / 0.9708 ± 0.0156 | 1622.3 ± 71.4 | 13792 | 11401 | 25193 | 0.004406 | 0.003346 | 0.007752 (`REPORTED`) |
+
+#### 严格同口径 Diff（A 第 1 轮 vs B 第 1 轮）
+- 评分配置兼容性：`true`，配对覆盖率：`100.00%`
+- 可比交集通过率变化：`+0.5000`（基准 `0.4500` → 候选 `0.9500`）
+- 五维退化统计：`F=0 Q=0 P=3 C=18 R=0`（纯 RAG 引入检索上下文导致单题成本上升 `C=18`，功能与质量零退化）
+
+#### L2 离线重评（D 组 `RESCORE`，复用 B 组第 1 轮历史输出）
+
+| 重评类型 | 目标 Tokens | Judge Tokens | 总费用 ($) | 费用口径 | 耗时 (s) |
+|---|---:|---:|---:|---|---:|
+| D1. 纯规则重评（`RESCORE`） | 0 | 0 | 0.0 | `KNOWN_ZERO` | 0.060 |
+| D2. 规则 + Judge 重评（`RESCORE`） | 0 | 11432 | 0.003358 | `REPORTED` | 3.560 |
