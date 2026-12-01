@@ -12,6 +12,8 @@ import { listProvidersApi, type ProviderView } from '../api/provider'
 import { listHttpTargetsApi, type HttpTargetView } from '../api/httpTarget'
 import { listRunsApi, type EvalRunSummary } from '../api/run'
 import { listDiffsApi, type DiffReportSummary } from '../api/diff'
+import { listGateRulesApi, type GateRuleView } from '../api/gate'
+import { listRagCorporaApi, type RagCorpusView } from '../api/rag'
 
 export const useConsoleDataStore = defineStore('consoleData', () => {
   const datasets = ref<DatasetItem[]>([])
@@ -30,6 +32,12 @@ export const useConsoleDataStore = defineStore('consoleData', () => {
   const diffs = ref<DiffReportSummary[]>([])
   const diffsLoaded = ref(false)
   const diffNameById = ref<Record<number, string>>({})
+
+  const gateRules = ref<GateRuleView[]>([])
+  const gateRulesLoaded = ref(false)
+
+  const ragCorpora = ref<RagCorpusView[]>([])
+  const ragCorporaLoaded = ref(false)
 
   const versionsByDataset = ref<Record<number, DatasetVersionItem[]>>({})
   const versionFetchFailed = ref<Record<number, boolean>>({})
@@ -111,6 +119,20 @@ export const useConsoleDataStore = defineStore('consoleData', () => {
     diffNameById.value = nextNames
   }
 
+  async function fetchGateRules(): Promise<GateRuleView[]> {
+    const data = await listGateRulesApi()
+    gateRules.value = data
+    gateRulesLoaded.value = true
+    return data
+  }
+
+  async function fetchRagCorpora(): Promise<RagCorpusView[]> {
+    const data = await listRagCorporaApi()
+    ragCorpora.value = data
+    ragCorporaLoaded.value = true
+    return data
+  }
+
   async function fetchVersions(datasetId: number): Promise<DatasetVersionItem[]> {
     const data = await listDatasetVersionsApi(datasetId)
     versionsByDataset.value = { ...versionsByDataset.value, [datasetId]: data }
@@ -186,6 +208,10 @@ export const useConsoleDataStore = defineStore('consoleData', () => {
     diffs.value = []
     diffsLoaded.value = false
     diffNameById.value = {}
+    gateRules.value = []
+    gateRulesLoaded.value = false
+    ragCorpora.value = []
+    ragCorporaLoaded.value = false
     versionsByDataset.value = {}
     versionFetchFailed.value = {}
     casesByVersionKey.value = {}
@@ -202,6 +228,10 @@ export const useConsoleDataStore = defineStore('consoleData', () => {
     runsLoaded,
     diffs,
     diffsLoaded,
+    gateRules,
+    gateRulesLoaded,
+    ragCorpora,
+    ragCorporaLoaded,
     fetchDatasets,
     fetchProviders,
     fetchHttpTargets,
@@ -213,6 +243,8 @@ export const useConsoleDataStore = defineStore('consoleData', () => {
     rememberDiffName,
     getCachedDiffName,
     removeDiffCache,
+    fetchGateRules,
+    fetchRagCorpora,
     fetchVersions,
     prefetchVersionSummaries,
     fetchCases,

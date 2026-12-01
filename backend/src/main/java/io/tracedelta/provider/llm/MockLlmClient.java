@@ -9,6 +9,9 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -47,12 +50,17 @@ public class MockLlmClient implements LlmClient {
             }
         }
 
-        String baseText = resolveBaseAnswer(request);
-        String outputText = baseText;
-        if (settings.profile() == MockProfile.MOCK_SLOPPY) {
-            long h = stableHash(settings.seed() + "|" + caseKey);
-            if ((h % 100L) < 40L) {
-                outputText = "{\"answer\": \"";
+        String outputText;
+        if ("true".equalsIgnoreCase(request.metadata().get("judgeMode"))) {
+            outputText = resolveMockJudgeJson(settings, caseKey, request);
+        } else {
+            String baseText = resolveBaseAnswer(request);
+            outputText = baseText;
+            if (settings.profile() == MockProfile.MOCK_SLOPPY) {
+                long h = stableHash(settings.seed() + "|" + caseKey);
+                if ((h % 100L) < 40L) {
+                    outputText = "{\"answer\": \"";
+                }
             }
         }
 
@@ -63,6 +71,9 @@ public class MockLlmClient implements LlmClient {
     }
 
     private String resolveBaseAnswer(LlmRequest request) {
+        if ("false".equalsIgnoreCase(request.metadata().get("ragContextHit"))) {
+            return "根据当前检索到的参考片段，知识库中未找到足够依据回答该问题。";
+        }
         String ref = request.metadata().get("referenceAnswer");
         if (ref != null && !ref.isEmpty()) {
             return ref;
@@ -76,6 +87,75 @@ public class MockLlmClient implements LlmClient {
             }
         }
         return "[mock] " + lastUser;
+    }
+
+    private String resolveMockJudgeJson(MockSettings settings, String caseKey, LlmRequest request) {
+        if (settings.profile() == MockProfile.MOCK_SLOPPY) {
+            long h = stableHash(settings.seed() + "|judge|" + caseKey);
+            if ((h % 100L) < 35L) {
+                return "{\"score\": 2, \"reason\": \"[mock-sloppy] 判定回答存在明显偏差\"}";
+            }
+        }
+        String candidate = request.metadata().getOrDefault("candidateOutput", "").trim();
+        String ref = request.metadata().getOrDefault("referenceAnswer", "").trim();
+        if (candidate.isEmpty() || candidate.equals("{\"answer\": \"")) {
+            return "{\"score\": 1, \"reason\": \"[mock-judge] 候选输出为空或格式截断\"}";
+        }
+        if (ref.isEmpty()) {
+            return "{\"score\": 4, \"reason\": \"[mock-judge] 候选回答内容完整且结构清晰\"}";
+        }
+        if (candidate.equals(ref) || candidate.contains(ref)) {
+            return "{\"score\": 5, \"reason\": \"[mock-judge] 候选回答与参考答案完全一致\"}";
+        }
+        double jaccard = bigramJaccard(candidate, ref);
+        int score;
+        String reason;
+        if (jaccard >= 0.70) {
+            score = 5;
+            reason = "[mock-judge] 语义与关键信息高度一致";
+        } else if (jaccard >= 0.45) {
+            score = 4;
+            reason = "[mock-judge] 核心要点准确，表达略有差异";
+        } else if (jaccard >= 0.22) {
+            score = 3;
+            reason = "[mock-judge] 包含部分要点但存在明显遗漏";
+        } else if (jaccard > 0.05) {
+            score = 2;
+            reason = "[mock-judge] 仅少量词项重叠，偏离参考答案";
+        } else {
+            score = 1;
+            reason = "[mock-judge] 回答与参考答案无关或错误";
+        }
+        return "{\"score\": " + score + ", \"reason\": \"" + reason + "\"}";
+    }
+
+    private static double bigramJaccard(String a, String b) {
+        Set<String> sa = extractBigrams(a);
+        Set<String> sb = extractBigrams(b);
+        if (sa.isEmpty() || sb.isEmpty()) {
+            return 0.0;
+        }
+        int inter = 0;
+        for (String gram : sa) {
+            if (sb.contains(gram)) {
+                inter++;
+            }
+        }
+        int union = sa.size() + sb.size() - inter;
+        return union == 0 ? 0.0 : (double) inter / union;
+    }
+
+    private static Set<String> extractBigrams(String text) {
+        String clean = text.toLowerCase(Locale.ROOT).replaceAll("[\\s\\p{Punct}，。！？、；：“”‘’（）【】《》]+", "");
+        Set<String> grams = new HashSet<>();
+        if (clean.length() == 1) {
+            grams.add(clean);
+            return grams;
+        }
+        for (int i = 0; i < clean.length() - 1; i++) {
+            grams.add(clean.substring(i, i + 2));
+        }
+        return grams;
     }
 
     private MockSettings parseSettings(String mockConfigJson, String defaultModel) {

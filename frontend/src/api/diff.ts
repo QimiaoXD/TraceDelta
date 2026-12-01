@@ -140,6 +140,7 @@ export interface CreateDiffPayload {
   baseRunId: number
   candidateRunId: number
   thresholds?: DiffThresholds
+  gateRuleId?: number | null
 }
 
 export async function listDiffsApi(): Promise<DiffReportSummary[]> {

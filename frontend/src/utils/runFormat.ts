@@ -151,3 +151,28 @@ export function formatBudgetReason(reason?: string | null): string {
   if (reason === 'TOKEN_BUDGET_EXCEEDED') return '触发 Token 预算上限'
   return reason || '触发预算上限'
 }
+
+export function gateStatusMeta(status?: string | null): StatusMeta {
+  if (status === 'PASSED') {
+    return { label: '放行 PASSED', tone: 'success', icon: 'shield-check' }
+  }
+  return { label: '拦截 BLOCKED', tone: 'danger', icon: 'alert-circle' }
+}
+
+export function retrievalModeLabel(mode?: string | null): string {
+  switch (mode) {
+    case 'BM25':
+      return 'BM25 词法'
+    case 'VECTOR':
+      return '余弦向量'
+    case 'HYBRID':
+      return '混合检索'
+    default:
+      return mode || '—'
+  }
+}
+
+export function evaluatorTypeLabel(type: string): string {
+  if (type === 'llm_judge') return 'LLM-as-a-Judge'
+  return type
+}

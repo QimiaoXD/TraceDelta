@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   cancelRunApi,
   deleteRunApi,
   getRunDetailApi,
+  getRunRagMetricsApi,
   getRunScoreBreakdownApi,
   isActiveRunStatus,
   listResultAttemptsApi,
   listResultScoresApi,
   listRunResultsApi,
+  rescoreRunApi,
   type EvalAttemptItem,
   type EvalResultItem,
   type EvalResultStatus,
@@ -18,7 +20,13 @@ import {
   type EvalScoreConclusion,
   type EvalScoreItem,
   type EvaluatorBreakdownItem,
+  type RagRunMetrics,
 } from '../api/run'
+import {
+  evaluateGateApi,
+  listGateResultsApi,
+  type GateResultView,
+} from '../api/gate'
 import { useConsoleDataStore } from '../stores/consoleData'
 import { getResultTraceApi, type TraceDetail } from '../api/trace'
 import TdIcon from '../components/TdIcon.vue'
@@ -31,7 +39,9 @@ import {
   formatLatency,
   formatPercent,
   formatQualityScore,
+  gateStatusMeta,
   resultStatusMeta,
+  retrievalModeLabel,
   runStatusMeta,
   scoreConclusionMeta,
   statusTagClass,
@@ -46,6 +56,22 @@ const runId = computed(() => Number(route.params.id))
 const run = ref<EvalRunDetail | null>(null)
 const results = ref<EvalResultItem[]>([])
 const breakdown = ref<EvaluatorBreakdownItem[]>([])
+const ragMetrics = ref<RagRunMetrics | null>(null)
+const gateResults = ref<GateResultView[]>([])
+const selectedGateRuleId = ref<number | null>(null)
+const gating = ref(false)
+const runGateRules = computed(() => store.gateRules.filter((r) => r.scope === 'RUN'))
+
+const rescoreDialogVisible = ref(false)
+const rescoring = ref(false)
+const rescoreForm = reactive({
+  name: '',
+  ruleEvalEnabled: true,
+  llmJudgeEnabled: false,
+  judgeProviderId: null as number | null,
+  judgePassMinRawScore: 4,
+  judgePromptTemplate: '',
+})
 const loading = ref(false)
 const loadError = ref('')
 const cancelling = ref(false)
@@ -137,14 +163,31 @@ async function fetchAll(silent = false) {
     loadError.value = ''
   }
   try {
-    const [detail, resultList, breakdownList] = await Promise.all([
+    const [detail, resultList, breakdownList, gateResList] = await Promise.all([
       getRunDetailApi(runId.value),
       listRunResultsApi(runId.value),
       getRunScoreBreakdownApi(runId.value),
+      listGateResultsApi({ scope: 'RUN', targetId: runId.value }),
     ])
     run.value = detail
     results.value = resultList
     breakdown.value = breakdownList
+    gateResults.value = gateResList
+    if (detail.targetType === 'RAG') {
+      try {
+        ragMetrics.value = await getRunRagMetricsApi(runId.value)
+      } catch {
+        ragMetrics.value = null
+      }
+    } else {
+      ragMetrics.value = null
+    }
+    if (!store.gateRulesLoaded) {
+      await store.fetchGateRules().catch(() => undefined)
+    }
+    if (!selectedGateRuleId.value && runGateRules.value.length > 0) {
+      selectedGateRuleId.value = runGateRules.value[0].id
+    }
     store.rememberRunName(detail.id, detail.name)
     syncPolling()
   } catch (err) {
@@ -268,6 +311,71 @@ function goCompareFromRun() {
   router.push({ path: '/diffs', query: { baseRunId: String(run.value.id) } })
 }
 
+async function openRescoreDialog() {
+  if (!run.value) return
+  rescoreForm.name = `[L2重评] ${run.value.name}`
+  rescoreForm.ruleEvalEnabled = true
+  rescoreForm.llmJudgeEnabled = false
+  rescoreForm.judgePassMinRawScore = 4
+  rescoreForm.judgePromptTemplate = ''
+  if (!store.providersLoaded) {
+    await store.fetchProviders().catch(() => undefined)
+  }
+  rescoreForm.judgeProviderId = store.providers[0]?.id ?? null
+  rescoreDialogVisible.value = true
+}
+
+async function handleRescoreSubmit() {
+  if (!run.value || rescoring.value) return
+  if (!rescoreForm.ruleEvalEnabled && !rescoreForm.llmJudgeEnabled) {
+    ElMessage.warning('L2 离线重评至少需启用规则评分或 LLM-as-a-Judge 之一')
+    return
+  }
+  if (rescoreForm.llmJudgeEnabled && !rescoreForm.judgeProviderId) {
+    ElMessage.warning('启用 LLM-as-a-Judge 必须选择裁判模型渠道')
+    return
+  }
+  rescoring.value = true
+  try {
+    const created = await rescoreRunApi(run.value.id, {
+      name: rescoreForm.name.trim() || undefined,
+      ruleEvalEnabled: rescoreForm.ruleEvalEnabled,
+      llmJudgeEnabled: rescoreForm.llmJudgeEnabled,
+      judgeProviderId: rescoreForm.llmJudgeEnabled ? rescoreForm.judgeProviderId : null,
+      judgePassMinRawScore: rescoreForm.llmJudgeEnabled ? rescoreForm.judgePassMinRawScore : undefined,
+      judgePromptTemplate: rescoreForm.llmJudgeEnabled ? rescoreForm.judgePromptTemplate.trim() || undefined : undefined,
+    })
+    rescoreDialogVisible.value = false
+    store.rememberRunName(created.id, created.name)
+    ElMessage.success(`L2 离线重评任务「${created.name}」已启动（零目标 API 调用）`)
+    router.push(`/runs/${created.id}`)
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '发起 L2 离线重评失败')
+  } finally {
+    rescoring.value = false
+  }
+}
+
+async function handleRunGate() {
+  if (!run.value || !selectedGateRuleId.value || gating.value) return
+  gating.value = true
+  try {
+    const res = await evaluateGateApi({
+      ruleId: selectedGateRuleId.value,
+      scope: 'RUN',
+      targetId: run.value.id,
+    })
+    gateResults.value = [res, ...gateResults.value]
+    ElMessage[res.status === 'PASSED' ? 'success' : 'warning'](
+      `质量门禁判定完成：${gateStatusMeta(res.status).label}`,
+    )
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '执行质量门禁失败')
+  } finally {
+    gating.value = false
+  }
+}
+
 async function copyCaseHash(hash: string) {
   await copyText(hash, '已复制 case_hash')
   liveAnnouncement.value = '已复制完整 case_hash'
@@ -320,6 +428,15 @@ onBeforeUnmount(() => {
           <button
             v-if="!isActive"
             type="button"
+            class="btn btn--secondary"
+            @click="openRescoreDialog"
+          >
+            <TdIcon name="refresh" :size="14" />
+            <span>L2 离线重评</span>
+          </button>
+          <button
+            v-if="!isActive"
+            type="button"
             class="btn btn--primary"
             @click="goCompareFromRun"
           >
@@ -352,6 +469,84 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </header>
+
+      <!-- L2 Rescore Lineage Banner -->
+      <div v-if="run.runType === 'RESCORE' && run.sourceRunId" class="notice-banner" role="status">
+        <TdIcon name="refresh" :size="16" class="notice-icon" />
+        <div class="notice-content">
+          <strong>
+            L2 离线重评任务（复用源任务
+            <router-link :to="`/runs/${run.sourceRunId}`" style="text-decoration: underline">#{{ run.sourceRunId }}</router-link>
+            历史输出 · 零目标 API 调用）
+          </strong>
+          <p>本任务仅重新执行配置的规则断言 / LLM-as-a-Judge 评分器，源任务记录与评分快照保持完全不可变。</p>
+        </div>
+      </div>
+
+      <!-- RAG Retrieval Metrics Strip -->
+      <section v-if="run.targetType === 'RAG' && ragMetrics" class="panel-card">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px">
+          <div>
+            <strong>RAG 检索指标（{{ retrievalModeLabel(ragMetrics.retrievalMode) }} · Top-{{ ragMetrics.topK }}）</strong>
+            <span class="mono" style="margin-left: 8px; font-size: 12px; color: var(--td-text-secondary)">
+              知识库：{{ ragMetrics.corpusName || `#${ragMetrics.corpusId}` }} · 已评估 {{ ragMetrics.evaluatedCases }} 题
+            </span>
+          </div>
+          <div class="mono" style="display: flex; gap: 18px; font-size: 13px">
+            <span>Hit@K: <strong>{{ formatPercent(ragMetrics.hitRateAtK) }}</strong></span>
+            <span>Recall@K: <strong>{{ formatPercent(ragMetrics.avgRecallAtK) }}</strong></span>
+            <span>MRR: <strong>{{ formatQualityScore(ragMetrics.mrr) }}</strong></span>
+            <span>检索均耗时: <strong>{{ formatLatency(ragMetrics.avgRetrievalLatencyMs) }}</strong></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Inline RUN Quality Gate Panel -->
+      <section v-if="!isActive" class="panel-card">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap">
+          <div style="display: flex; align-items: center; gap: 8px">
+            <TdIcon name="shield-check" :size="15" />
+            <strong>Run 级质量门禁</strong>
+            <span v-if="gateResults.length > 0" :class="statusTagClass(gateStatusMeta(gateResults[0].status).tone)">
+              <TdIcon :name="gateStatusMeta(gateResults[0].status).icon" :size="12" />
+              <span>{{ gateStatusMeta(gateResults[0].status).label }}</span>
+            </span>
+            <span v-else style="font-size: 12px; color: var(--td-text-secondary)">尚未执行判定</span>
+          </div>
+          <div style="display: flex; gap: 8px; align-items: center">
+            <el-select
+              v-if="runGateRules.length > 0"
+              v-model="selectedGateRuleId"
+              size="small"
+              placeholder="选择 RUN 门禁规则"
+              style="width: 220px"
+            >
+              <el-option v-for="r in runGateRules" :key="r.id" :label="r.name" :value="r.id" />
+            </el-select>
+            <button
+              v-if="runGateRules.length > 0"
+              type="button"
+              class="btn btn--secondary btn--sm"
+              :disabled="!selectedGateRuleId || gating"
+              @click="handleRunGate"
+            >
+              <TdIcon name="shield-check" :size="13" />
+              <span>{{ gating ? '判定中…' : '执行门禁' }}</span>
+            </button>
+            <router-link v-else to="/gates" class="btn btn--secondary btn--sm">前往配置规则</router-link>
+          </div>
+        </div>
+        <div v-if="gateResults.length > 0" style="margin-top: 10px; display: flex; flex-direction: column; gap: 6px">
+          <div
+            v-for="(t, idx) in gateResults[0].triggers"
+            :key="idx"
+            style="display: flex; justify-content: space-between; align-items: center; font-size: 12px; padding: 6px 10px; border-radius: 6px; background: var(--td-bg-subtle)"
+          >
+            <span>{{ t.message }}</span>
+            <span :class="statusTagClass(t.passed ? 'success' : 'danger')">{{ t.passed ? '通过' : '拦截' }}</span>
+          </div>
+        </div>
+      </section>
 
       <!-- Honest Engineering Disclosures (rendered strictly from real backend flags) -->
       <div v-if="run.interruptedAttemptCount > 0" class="notice-banner notice-banner--warning" role="status">
@@ -795,6 +990,45 @@ onBeforeUnmount(() => {
           </section>
         </div>
       </el-drawer>
+
+      <!-- L2 Offline Rescore Dialog -->
+      <el-dialog v-model="rescoreDialogVisible" title="发起 L2 离线重评（零目标 API 费用）" width="540px">
+        <el-form label-position="top">
+          <el-form-item label="新重评任务名称">
+            <el-input v-model="rescoreForm.name" />
+          </el-form-item>
+          <el-form-item label="启用规则断言重评">
+            <el-switch v-model="rescoreForm.ruleEvalEnabled" />
+          </el-form-item>
+          <el-form-item label="启用 LLM-as-a-Judge 裁判重评">
+            <el-switch v-model="rescoreForm.llmJudgeEnabled" />
+          </el-form-item>
+          <template v-if="rescoreForm.llmJudgeEnabled">
+            <el-form-item label="裁判模型渠道" required>
+              <el-select v-model="rescoreForm.judgeProviderId" style="width: 100%">
+                <el-option
+                  v-for="p in store.providers"
+                  :key="p.id"
+                  :label="`${p.name} (${p.providerType === 'MOCK' ? 'Mock' : p.defaultModel})`"
+                  :value="p.id"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="通过门槛（1–5 整数分，默认 ≥ 4/5）">
+              <el-input-number v-model="rescoreForm.judgePassMinRawScore" :min="1" :max="5" style="width: 100%" />
+            </el-form-item>
+            <el-form-item label="自定义评分标准（可选）">
+              <el-input v-model="rescoreForm.judgePromptTemplate" type="textarea" :rows="2" />
+            </el-form-item>
+          </template>
+        </el-form>
+        <template #footer>
+          <button type="button" class="btn btn--secondary" @click="rescoreDialogVisible = false">取消</button>
+          <button type="button" class="btn btn--primary" :disabled="rescoring" @click="handleRescoreSubmit">
+            {{ rescoring ? '启动中…' : '启动 L2 重评' }}
+          </button>
+        </template>
+      </el-dialog>
     </template>
   </div>
 </template>

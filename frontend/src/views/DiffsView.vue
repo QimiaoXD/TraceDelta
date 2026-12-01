@@ -25,6 +25,7 @@ const store = useConsoleDataStore()
 
 const diffs = computed(() => store.diffs)
 const terminalRuns = computed(() => store.runs.filter((r) => !isActiveRunStatus(r.status)))
+const diffGateRules = computed(() => store.gateRules.filter((r) => r.scope === 'DIFF'))
 
 const keyword = ref('')
 const loadError = ref('')
@@ -47,6 +48,7 @@ const form = reactive({
   tokenMinDelta: 20,
   costRatioThreshold: 1.3,
   costMinDeltaUsd: 0.0001,
+  gateRuleId: null as number | null,
 })
 
 const filteredDiffs = computed(() => {
@@ -93,10 +95,11 @@ async function openCreateDialog(prefillBaseRunId?: number) {
   form.tokenMinDelta = 20
   form.costRatioThreshold = 1.3
   form.costMinDeltaUsd = 0.0001
+  form.gateRuleId = null
   dialogVisible.value = true
 
   try {
-    const runs = await store.fetchRuns()
+    const [runs] = await Promise.all([store.fetchRuns(), store.fetchGateRules()])
     const finished = runs.filter((r) => !isActiveRunStatus(r.status))
     if (prefillBaseRunId && finished.some((r) => r.id === prefillBaseRunId)) {
       form.baseRunId = prefillBaseRunId
@@ -143,6 +146,7 @@ async function handleCreate() {
       costRatioThreshold: form.costRatioThreshold,
       costMinDeltaUsd: form.costMinDeltaUsd,
     },
+    gateRuleId: form.gateRuleId,
   }
 
   submitting.value = true
@@ -405,6 +409,17 @@ onMounted(async () => {
 
         <el-form-item label="报告名称（可选）">
           <el-input v-model="form.name" placeholder="留空自动生成：基准名 vs 候选名" />
+        </el-form-item>
+
+        <el-form-item v-if="diffGateRules.length > 0" label="对比完成后自动执行 Diff 级质量门禁（可选）">
+          <el-select v-model="form.gateRuleId" clearable placeholder="不自动触发" style="width: 100%">
+            <el-option
+              v-for="g in diffGateRules"
+              :key="g.id"
+              :label="`${g.name}（${g.conditions.length} 条条件）`"
+              :value="g.id"
+            />
+          </el-select>
         </el-form-item>
 
         <div class="advanced-toggle">

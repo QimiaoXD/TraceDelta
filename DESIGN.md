@@ -1,15 +1,15 @@
 ---
 name: TraceDelta
-description: 面向 M1 + M2 + M3 + M4 已实现能力的克制型开发者控制台设计规范
+description: 面向 M1–M5 全闭环能力的克制型开发者控制台设计规范
 status: active
-source: 2026-11-29 M4 同步版（新增可插拔规则评分明细、五维 Regression Diff 回归对比与规则化 Span 诊断）
+source: 2026-11-30 M5 同步版（新增质量门禁 Quality Gate、L2 离线重评、内置中文 RAG 靶场控制台与 LLM-as-a-Judge 评分展示）
 ---
 
 # TraceDelta 设计规范
 
 ## 1. 产品与设计边界
 
-TraceDelta 是单机优先的 Java AI 应用验证工作台。本版界面只呈现已实现的 M1 + M2 + M3 + M4：登录、不可变数据集版本及 JSON/JSONL/CSV 导入、模型渠道配置、四种确定性 Mock、单次冒烟测试、高并发评测任务（三级并发/限流、`EvalAttempt` 尝试时间线、重启故障恢复披露、预算熔断与 2 秒自动轮询看板）、OTel 风格 Trace/Span 有界异步写入与瀑布图回放（含自动脱敏与背压丢弃诚实披露）、带 SSRF 防护与请求头加密的外部 HTTP 接口目标（`HttpTarget`），以及可插拔规则评分器（AND 通过口径 + 数值质量分 + 分断言通过率分布）与五维 Regression Diff 回归对比（含 `case_hash` 公平性校验与规则化 Span 诊断线索）。M5 的质量门禁（Quality Gate）、L2 离线重评、RAG 靶场与 LLM Judge 均不以可用导航、假状态或演示数字出现。
+TraceDelta 是单机优先的 Java AI 应用验证工作台。本版界面完整呈现已实现的 M1–M5 全链路能力：登录、不可变数据集版本及 JSON/JSONL/CSV 导入、模型渠道配置、四种确定性 Mock（含 Judge 模式与诚实 RAG 拒答）、单次冒烟测试、高并发评测任务（三级并发/限流、`EvalAttempt` 尝试时间线、重启故障恢复披露、预算熔断与 2 秒自动轮询看板）、OTel 风格 Trace/Span 有界异步写入与瀑布图回放（含自动脱敏与背压丢弃诚实披露）、带 SSRF 防护与请求头加密的外部 HTTP 接口目标（`HttpTarget`）、可插拔规则评分器 + LLM-as-a-Judge 联合评分、L2 离线重评（`RESCORE` 零目标调用成本）、内置中文 RAG 靶场（BM25 / 向量 / 混合检索与 `RETRIEVAL` Span）、五维 Regression Diff 回归对比（含 `case_hash` 公平性校验与含 `RAG_MISSING_EXPECTED_DOC` 的规则化 Span 诊断线索），以及 Run/Diff 级 Fail-Closed 质量门禁（Quality Gate）。任何尚待实测的论文数据或未规划的 P2 功能均不以假状态或演示数字出现。
 
 视觉原则是 **Monochrome Precision Console**，操作原则是 **可核实的工程证据**。延续 Zinc 中性色、细边框、等宽技术元数据与克制动效；借鉴成熟开发者工具的信息层级，并遵守 Apple HIG 强调的清晰反馈与平台可用性。品牌识别来自版本快照、哈希、Mock 配置和明确的测试结果，而非装饰色。
 
@@ -53,7 +53,7 @@ TraceDelta 是单机优先的 Java AI 应用验证工作台。本版界面只呈
 
 ## 3. 信息架构与布局
 
-当前导航包含已实现的“数据集”、“模型渠道”、“外部接口”、“评测任务”和“回归对比”。登录后 App Shell 使用 228px 侧栏、48px 顶栏、最大 1280px 的内容区。页面标题、操作按钮、筛选和数据区域形成稳定次序；大量空白时也不拉伸单条记录来填满宽度。窄屏侧栏变抽屉，表格可在自身容器横向滚动，整页不得溢出。详情页在窄屏将版本侧栏折叠为顶部选择器。
+当前导航包含已实现的“数据集”、“模型渠道”、“外部接口”、“RAG 靶场”、“评测任务”、“回归对比”和“质量门禁”。登录后 App Shell 使用 228px 侧栏、48px 顶栏、最大 1280px 的内容区。页面标题、操作按钮、筛选和数据区域形成稳定次序；大量空白时也不拉伸单条记录来填满宽度。窄屏侧栏变抽屉，表格可在自身容器横向滚动，整页不得溢出。详情页在窄屏将版本侧栏折叠为顶部选择器。
 
 ### 3.1 登录
 
@@ -95,6 +95,13 @@ TraceDelta 是单机优先的 Java AI 应用验证工作台。本版界面只呈
 - **规则评分展示（`RunsView` / `RunDetailView`）**：新建评测可开关「自动规则评分」（默认开启）；看板展示真实评分通过率（AND 口径）、平均质量分与各断言类型通过率分布（区分 `json_valid` 格式错与 `contains` 内容错），无断言或关闭评分时诚实显示「未评分」；用例抽屉新增「评分明细」标签页。
 - **回归对比列表与报告页（`/diffs`、`/diffs/:id`）**：支持选择两次终态任务及可展开的五维阈值/防抖参数发起持久化对比；报告页顶部在 `unfairCases > 0` 时展示 `case_hash` 非公平对比警示条，展示 Run 级总体指标变化、5 张可点击筛选的维度退化卡（功能/质量/性能/成本/可靠性）、分断言通过率对比表与逐题 Diff 表；用例诊断抽屉展示规则化 Span 诊断线索并支持一键跳转基准与候选 Trace 瀑布图。
 
+### 3.10 质量门禁、L2 离线重评、RAG 靶场与 LLM-as-a-Judge（M5）
+
+- **质量门禁（`/gates` 与 Run/Diff 详情页内联卡片）**：支持 `RUN`（如 `PASS_RATE`、`AVG_QUALITY_SCORE`、`P95_LATENCY_MS`、`TOTAL_COST_USD`、`EXEC_FAILURE_RATE`）与 `DIFF`（如五维退化计数、`PASS_RATE_DELTA`）两类规则的 CRUD，条件遵循 **Fail-Closed**（缺失指标直接判失败）与历史规则快照不可变；在 `RunDetailView` 与 `DiffDetailView` 内联展示最新 `GateResult` 并支持随时手动触发门禁判定或创建任务/Diff 时自动评估。
+- **L2 离线重评（`RunDetailView`）**：任一终态 Run 可发起「L2 离线重评」生成 `RESCORE` Run，复用历史输出、零目标调用成本，详情页顶部展示指向 `sourceRunId` 的血缘横幅，源 Run 保持严格不可变。
+- **内置中文 RAG 靶场（`/rag-corpora` 与 `RunsView`/`RunDetailView`）**：一键加载内置 24 篇中文技术语料库与 20 题测试集（幂等），支持新建自定义语料、在线 `BM25 / VECTOR / HYBRID` 交互检索与重新向量化；评测任务支持 `RAG` 目标并展示 `Hit@K / Recall@K / MRR / 平均检索耗时` 指标带，Trace 瀑布图展示 `RETRIEVAL` Span，Diff 诊断抽屉高亮 `RAG_MISSING_EXPECTED_DOC` 缺失文档线索。
+- **LLM-as-a-Judge（`RunsView` / `RunDetailView`）**：新建评测或 L2 重评时可勾选启用裁判模型（自定义评分准则、1–5 分制默认 `>= 4` 通过，归一化 `(s-1)/4`），在用例检查器中展示 Judge 原始分、归一化分与评语理由。
+
 ## 4. 状态语义
 
 | 维度 | 示例 | 可展示条件 | 呈现方式 |
@@ -103,10 +110,10 @@ TraceDelta 是单机优先的 Java AI 应用验证工作台。本版界面只呈
 | Mock 行为 | `mock-good`、`mock-sloppy`、`mock-slow`、`mock-flaky` | 配置真实存在 | 档位名 + 行为说明；`slow`/`flaky` 不自动标故障 |
 | 配置状态 | 已配置、缺字段 | 基于必填字段推导，标明来源 | 中性或警告文字 + 图标 |
 | 单次冒烟结果 | 测试中、成功、失败、超时、未测试 | 当前请求的真实响应或临时交互态 | 明确“本次测试”与时间；包含错误/响应摘要 |
-| 评测任务与用例状态 | `排队中`、`运行中`、`已完成`、`部分失败`、`已失败`、`已取消`；`执行成功`、`执行失败`、`已跳过` | 来自 `/api/runs` 持久化状态与 2 秒轮询 | 状态色 + 图标 + 中文文案；附真实计数与 `EvalAttempt` 证据 |
-| 外部接口与 Trace 链路 | `HttpTarget` 冒烟、Span `OK` / `ERROR`、Trace 不完整提示 | 来自 `/api/http-targets` 与 `/api/traces` 真实响应 | 单色调瀑布条（仅 `ERROR` 用失败色），`traceIncomplete` 时展示诚实警告条 |
-| 规则评分与五维回归 | `通过` / `不通过` / `未评分`、五维退化标签、`非公平` 标记、Span 诊断线索 | 来自 `/api/runs/*/scores`、`/score-breakdown` 与 `/api/diffs` 真实持久化数据 | 图标 + 中文状态 + 等宽分值/变化量；公平性变更与 Trace 丢弃必须显式披露 |
-| 门禁 / L2 重评 / RAG / Judge | M5 | 当前版本不展示 | 不预置可点击导航、假数据或假门禁结果 |
+| 评测任务与用例状态 | `排队中`、`运行中`、`已完成`、`部分失败`、`已失败`、`已取消`；`执行成功`、`执行失败`、`已跳过`；`RESCORE` | 来自 `/api/runs` 持久化状态与 2 秒轮询 | 状态色 + 图标 + 中文文案；附真实计数与 `EvalAttempt` 证据 |
+| 外部接口与 Trace 链路 | `HttpTarget` 冒烟、`RETRIEVAL` / `LLM_CALL` / `HTTP_CALL` Span `OK` / `ERROR`、Trace 不完整提示 | 来自 `/api/http-targets` 与 `/api/traces` 真实响应 | 单色调瀑布条（仅 `ERROR` 用失败色），`traceIncomplete` 时展示诚实警告条 |
+| 规则评分、LLM Judge 与五维回归 | `通过` / `不通过` / `未评分`、Judge 1–5 分与评语、五维退化标签、`非公平` 标记、`RAG_MISSING_EXPECTED_DOC` 线索 | 来自 `/api/runs/*/scores`、`/score-breakdown` 与 `/api/diffs` 真实持久化数据 | 图标 + 中文状态 + 等宽分值/变化量；公平性变更与 Trace 丢弃必须显式披露 |
+| 质量门禁与 RAG 靶场 | 门禁 `PASS` / `FAIL`（Fail-Closed）、`Hit@K / Recall@K / MRR`、检索模式标签 | 来自 `/api/gates/*` 与 `/api/rag/*` 真实持久化结果 | 状态徽标 + 逐条规则实际值/阈值明细，无真实评估记录时显式展示“尚未执行门禁” |
 
 ## 5. 可访问性与完整状态
 

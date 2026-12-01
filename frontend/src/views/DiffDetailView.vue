@@ -11,6 +11,11 @@ import {
   type DiffReportDetail,
   type RegressionDimension,
 } from '../api/diff'
+import {
+  evaluateGateApi,
+  listGateResultsApi,
+  type GateResultView,
+} from '../api/gate'
 import { useConsoleDataStore } from '../stores/consoleData'
 import TdIcon from '../components/TdIcon.vue'
 import { formatDateTime } from '../utils/format'
@@ -23,6 +28,7 @@ import {
   formatQualityScore,
   formatRatio,
   formatScoreDelta,
+  gateStatusMeta,
   scoreConclusionMeta,
   statusTagClass,
 } from '../utils/runFormat'
@@ -35,6 +41,10 @@ const diffId = computed(() => Number(route.params.id))
 
 const report = ref<DiffReportDetail | null>(null)
 const cases = ref<DiffCaseItem[]>([])
+const gateResults = ref<GateResultView[]>([])
+const selectedGateRuleId = ref<number | null>(null)
+const gating = ref(false)
+const diffGateRules = computed(() => store.gateRules.filter((r) => r.scope === 'DIFF'))
 const loading = ref(false)
 const loadError = ref('')
 
@@ -139,17 +149,45 @@ async function fetchAll() {
   loading.value = true
   loadError.value = ''
   try {
-    const [detail, caseList] = await Promise.all([
+    const [detail, caseList, gateList] = await Promise.all([
       getDiffDetailApi(diffId.value),
       listDiffCasesApi(diffId.value),
+      listGateResultsApi({ scope: 'DIFF', targetId: diffId.value }),
     ])
     report.value = detail
     cases.value = caseList
+    gateResults.value = gateList
+    if (!store.gateRulesLoaded) {
+      await store.fetchGateRules().catch(() => undefined)
+    }
+    if (!selectedGateRuleId.value && diffGateRules.value.length > 0) {
+      selectedGateRuleId.value = diffGateRules.value[0].id
+    }
     store.rememberDiffName(detail.id, detail.name)
   } catch (err) {
     loadError.value = err instanceof Error ? err.message : '加载回归对比报告失败'
   } finally {
     loading.value = false
+  }
+}
+
+async function handleDiffGate() {
+  if (!report.value || !selectedGateRuleId.value || gating.value) return
+  gating.value = true
+  try {
+    const res = await evaluateGateApi({
+      ruleId: selectedGateRuleId.value,
+      scope: 'DIFF',
+      targetId: report.value.id,
+    })
+    gateResults.value = [res, ...gateResults.value]
+    ElMessage[res.status === 'PASSED' ? 'success' : 'warning'](
+      `Diff 质量门禁判定完成：${gateStatusMeta(res.status).label}`,
+    )
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '执行质量门禁失败')
+  } finally {
+    gating.value = false
   }
 }
 
@@ -220,6 +258,53 @@ onMounted(fetchAll)
           <span class="micro-badge">候选 Candidate #{{ report.candidateRunId }}</span>
           <strong>{{ report.candidateRunNameSnapshot }}</strong>
           <span class="cell-muted">{{ report.candidateDatasetSnapshot }} · {{ report.candidateModelSnapshot }}</span>
+        </div>
+      </section>
+
+      <!-- Inline DIFF Quality Gate Panel -->
+      <section class="panel-card">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap">
+          <div style="display: flex; align-items: center; gap: 8px">
+            <TdIcon name="shield-check" :size="15" />
+            <strong>Diff 级质量门禁</strong>
+            <span v-if="gateResults.length > 0" :class="statusTagClass(gateStatusMeta(gateResults[0].status).tone)">
+              <TdIcon :name="gateStatusMeta(gateResults[0].status).icon" :size="12" />
+              <span>{{ gateStatusMeta(gateResults[0].status).label }}</span>
+            </span>
+            <span v-else style="font-size: 12px; color: var(--td-text-secondary)">尚未执行判定</span>
+          </div>
+          <div style="display: flex; gap: 8px; align-items: center">
+            <el-select
+              v-if="diffGateRules.length > 0"
+              v-model="selectedGateRuleId"
+              size="small"
+              placeholder="选择 DIFF 门禁规则"
+              style="width: 220px"
+            >
+              <el-option v-for="r in diffGateRules" :key="r.id" :label="r.name" :value="r.id" />
+            </el-select>
+            <button
+              v-if="diffGateRules.length > 0"
+              type="button"
+              class="btn btn--secondary btn--sm"
+              :disabled="!selectedGateRuleId || gating"
+              @click="handleDiffGate"
+            >
+              <TdIcon name="shield-check" :size="13" />
+              <span>{{ gating ? '判定中…' : '执行门禁' }}</span>
+            </button>
+            <router-link v-else to="/gates" class="btn btn--secondary btn--sm">前往配置规则</router-link>
+          </div>
+        </div>
+        <div v-if="gateResults.length > 0" style="margin-top: 10px; display: flex; flex-direction: column; gap: 6px">
+          <div
+            v-for="(t, idx) in gateResults[0].triggers"
+            :key="idx"
+            style="display: flex; justify-content: space-between; align-items: center; font-size: 12px; padding: 6px 10px; border-radius: 6px; background: var(--td-bg-subtle)"
+          >
+            <span>{{ t.message }}</span>
+            <span :class="statusTagClass(t.passed ? 'success' : 'danger')">{{ t.passed ? '通过' : '拦截' }}</span>
+          </div>
         </div>
       </section>
 

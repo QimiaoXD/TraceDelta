@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -39,6 +40,7 @@ public class EvalRunExecutor {
     private final ExecutorService virtualThreadExecutor;
     private final ObjectMapper objectMapper;
     private final TraceSpanWriter traceSpanWriter;
+    private final ApplicationEventPublisher eventPublisher;
 
     private final ConcurrentHashMap<Long, ActiveRunEntry> activeRuns = new ConcurrentHashMap<>();
 
@@ -51,7 +53,8 @@ public class EvalRunExecutor {
             EvalCaseWorker caseWorker,
             @Qualifier("virtualThreadExecutor") ExecutorService virtualThreadExecutor,
             ObjectMapper objectMapper,
-            TraceSpanWriter traceSpanWriter) {
+            TraceSpanWriter traceSpanWriter,
+            ApplicationEventPublisher eventPublisher) {
         this.runMapper = runMapper;
         this.resultMapper = resultMapper;
         this.attemptMapper = attemptMapper;
@@ -61,6 +64,7 @@ public class EvalRunExecutor {
         this.virtualThreadExecutor = virtualThreadExecutor;
         this.objectMapper = objectMapper;
         this.traceSpanWriter = traceSpanWriter;
+        this.eventPublisher = eventPublisher;
     }
 
     public CompletableFuture<Void> submitRun(Long runId) {
@@ -139,9 +143,14 @@ public class EvalRunExecutor {
             return;
         }
 
-        TargetConfigSnapshot targetConfig = objectMapper.readValue(
-                run.getTargetConfigSnapshotJson(), TargetConfigSnapshot.class);
-        EvalTarget target = targetRegistry.get(TargetType.valueOf(run.getTargetType()));
+        boolean isRescore = EvalRunType.RESCORE.name().equals(run.getRunType());
+        TargetConfigSnapshot targetConfig = null;
+        EvalTarget target = null;
+        if (!isRescore) {
+            targetConfig = objectMapper.readValue(
+                    run.getTargetConfigSnapshotJson(), TargetConfigSnapshot.class);
+            target = targetRegistry.get(TargetType.valueOf(run.getTargetType()));
+        }
 
         List<EvalResultEntity> pendingCases = resultMapper.selectList(
                 new LambdaQueryWrapper<EvalResultEntity>()
@@ -155,6 +164,8 @@ public class EvalRunExecutor {
 
         AtomicLong lastFlushMs = new AtomicLong(0L);
         List<CompletableFuture<Void>> workerFutures = new ArrayList<>(pendingCases.size());
+        final EvalTarget resolvedTarget = target;
+        final TargetConfigSnapshot resolvedConfig = targetConfig;
 
         for (EvalResultEntity pending : pendingCases) {
             if (handle.isStopDispatching()) {
@@ -168,7 +179,9 @@ public class EvalRunExecutor {
                     return;
                 }
                 try {
-                    boolean worked = caseWorker.executeCase(run, target, targetConfig, pending, handle);
+                    boolean worked = isRescore
+                            ? caseWorker.rescoreCase(run, pending, handle)
+                            : caseWorker.executeCase(run, resolvedTarget, resolvedConfig, pending, handle);
                     if (worked) {
                         flushProgressThrottled(runId, handle, lastFlushMs);
                     }
@@ -265,6 +278,10 @@ public class EvalRunExecutor {
         run.setFinishedAt(now);
         run.setUpdatedAt(now);
         runMapper.updateById(run);
+
+        if (run.getGateRuleId() != null && eventPublisher != null) {
+            eventPublisher.publishEvent(new EvalRunFinalizedEvent(runId, run.getGateRuleId()));
+        }
     }
 
     private RunBudgetTracker buildBudgetTrackerFromDb(EvalRunEntity run) {
@@ -333,18 +350,32 @@ public class EvalRunExecutor {
         long totalOut = 0L;
         BigDecimal totalCost = BigDecimal.ZERO;
         int interruptedAttempts = 0;
-        for (EvalAttemptEntity a : attempts) {
-            if (a.getInputTokens() != null) {
-                totalIn += a.getInputTokens();
+        if (attempts.isEmpty()) {
+            for (EvalResultEntity r : results) {
+                if (r.getInputTokens() != null) {
+                    totalIn += r.getInputTokens();
+                }
+                if (r.getOutputTokens() != null) {
+                    totalOut += r.getOutputTokens();
+                }
+                if (r.getEstimatedCostUsd() != null) {
+                    totalCost = totalCost.add(r.getEstimatedCostUsd());
+                }
             }
-            if (a.getOutputTokens() != null) {
-                totalOut += a.getOutputTokens();
-            }
-            if (a.getEstimatedCostUsd() != null) {
-                totalCost = totalCost.add(a.getEstimatedCostUsd());
-            }
-            if (EvalAttemptStatus.INTERRUPTED_UNKNOWN.name().equals(a.getStatus())) {
-                interruptedAttempts++;
+        } else {
+            for (EvalAttemptEntity a : attempts) {
+                if (a.getInputTokens() != null) {
+                    totalIn += a.getInputTokens();
+                }
+                if (a.getOutputTokens() != null) {
+                    totalOut += a.getOutputTokens();
+                }
+                if (a.getEstimatedCostUsd() != null) {
+                    totalCost = totalCost.add(a.getEstimatedCostUsd());
+                }
+                if (EvalAttemptStatus.INTERRUPTED_UNKNOWN.name().equals(a.getStatus())) {
+                    interruptedAttempts++;
+                }
             }
         }
 

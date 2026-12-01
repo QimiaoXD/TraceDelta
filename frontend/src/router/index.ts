@@ -11,6 +11,8 @@ import RunDetailView from '../views/RunDetailView.vue'
 import TraceDetailView from '../views/TraceDetailView.vue'
 import DiffsView from '../views/DiffsView.vue'
 import DiffDetailView from '../views/DiffDetailView.vue'
+import GatesView from '../views/GatesView.vue'
+import RagCorporaView from '../views/RagCorporaView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -69,6 +71,16 @@ const router = createRouter({
           path: 'diffs/:id',
           name: 'diff-detail',
           component: DiffDetailView,
+        },
+        {
+          path: 'rag-corpora',
+          name: 'rag-corpora',
+          component: RagCorporaView,
+        },
+        {
+          path: 'gates',
+          name: 'gates',
+          component: GatesView,
         },
       ],
     },

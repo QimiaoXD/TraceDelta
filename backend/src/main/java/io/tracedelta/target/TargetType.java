@@ -2,5 +2,6 @@ package io.tracedelta.target;
 
 public enum TargetType {
     PROMPT,
-    HTTP
+    HTTP,
+    RAG
 }
