@@ -5,9 +5,15 @@
 > Automated regression testing, quality gate, and execution-trace diagnosis for LLM / RAG applications.  
 > 面向 Java 企业级 AI 应用的轻量化、可恢复、可复现、可追溯自动化质量保障平台。
 
-**当前进度：M1–M5（全部 P0 + P1 核心闭环 + 审计加固）已完成并合入 `main`**（后端 216 个常规单元测试 + E1–E4 本机基准套件 + E5 严格对照实验框架、Flyway 迁移至 `V8`，Vue 3 控制台全模块交付，GitHub Actions CI 自动验证）。
+**当前进度：M1–M5（全部 P0 + P1 核心闭环 + 审计加固 + 面试动线精修）已完成并合入 `main`**（后端 216 个常规单元测试 + E1–E4 本机基准套件 + E5 严格对照真实大模型实测、Flyway 迁移至 `V8`，Vue 3 控制台全模块交付并按路由拆包，GitHub Actions 自动运行单元测试、前端构建与真实 MySQL 8 / Redis 7 空库冒烟）。
 
 > **诚实声明**：下方所有性能与质量指标均来自 2026-12-01 在明确硬件/JVM 环境下的真实可复现采集（见 [docs/experiments/README.md](docs/experiments/README.md)），零预设或编造数据。
+
+### 控制台实拍预览（零 Key 演示：`mock-good → mock-slow`）
+
+| 五维 Regression Diff 首屏（可比样本 · 主要退化 · Fail-Closed 门禁） | 候选 Trace 瀑布图（三段耗时口径 · Span 定位 · 返回保留状态） |
+|---|---|
+| ![Regression Diff 首屏实拍](docs/assets/diff-overview.png) | ![Trace 瀑布图实拍](docs/assets/trace-waterfall.png) |
 
 ---
 
@@ -38,6 +44,28 @@ TraceDelta 将大模型质量验证做成可复现、可追溯的工程闭环：
 详细设计见：
 - 权威设计文档：[docs/superpowers/specs/2026-11-26-tracedelta-design.md](docs/superpowers/specs/2026-11-26-tracedelta-design.md)
 - 前端控制台规范：[DESIGN.md](DESIGN.md) · 产品边界：[PRODUCT.md](PRODUCT.md)
+
+### 进程重启前后状态恢复时序（At-Least-Once 边界）
+
+```mermaid
+sequenceDiagram
+    participant Worker as 虚拟线程执行器
+    participant DB as MySQL (eval_result / eval_attempt / eval_usage_record)
+    participant Recovery as EvalRecoveryService (启动恢复)
+
+    Note over Worker,DB: 阶段一：正常执行与崩溃窗口
+    Worker->>DB: 用例 A：Attempt 成功 + 评分落库 (EXEC_SUCCEEDED)
+    Worker->>DB: 用例 B：写入 Attempt (RUNNING) 并发起上游调用
+    Note over Worker: 进程异常崩溃（用例 B 未落最终结果，用例 C 仍为 PENDING）
+
+    Note over Recovery,DB: 阶段二：应用重启自动扫描未终结 Run
+    Recovery->>DB: 加载 eval_usage_record 恢复累计预算与 Tokens
+    Recovery->>DB: 将用例 B 在途 Attempt 标记为 INTERRUPTED_UNKNOWN
+    Note over Recovery: 披露可能的重复外部计费（At-Least-Once）
+    Recovery->>Worker: 跳过已完成的用例 A（0 重复调度）
+    Recovery->>Worker: 受控重试用例 B（未超 maxAttempts）并继续执行用例 C
+    Worker->>DB: 全部用例收敛后更新 Run 终态与聚合统计
+```
 
 ---
 
@@ -93,7 +121,9 @@ backend/src/main/java/io/tracedelta/
 
 ---
 
-## 5. 本地快速启动（零 API 费用演示）
+## 5. 本地快速启动（面试官可复现的零 Key 演示）
+
+> **启动范围说明**：`docker compose up -d` 仅启动基础设施（MySQL 8 绑定 `127.0.0.1:13306`、Redis 7 绑定 `127.0.0.1:6379`）；后端（`:8080`）与前端（`:5173`）在宿主机分步启动，便于本地调试与源码核验。本平台默认面向单机/单操作员本地验证工作台。
 
 ### 环境要求
 
@@ -108,12 +138,12 @@ cp .env.example .env
 #   TRACEDELTA_JWT_SECRET  (openssl rand -hex 32)
 #   TRACEDELTA_ADMIN_PASSWORD
 
-docker compose up -d      # 启动 MySQL 8（宿主机端口 13306）与 Redis 7（端口 6379）
+docker compose up -d      # 启动 MySQL 8（127.0.0.1:13306）与 Redis 7（127.0.0.1:6379）
 ```
 
 > 安全提醒：`.env` 已被 `.gitignore` 忽略，**严禁提交任何真实主密钥或上游 API Key**。
 
-### 2）启动后端（`:8080`，自动执行 Flyway `V1`–`V8` 迁移）
+### 2）启动后端（`:8080`，自动执行空库 Flyway `V1`–`V8` 迁移）
 
 ```bash
 set -a && source .env && set +a
@@ -126,13 +156,27 @@ mvn -f backend/pom.xml spring-boot:run
 ### 3）启动前端控制台（`:5173`，`/api` 自动代理至 `:8080`）
 
 ```bash
-npm --prefix frontend install
+npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-浏览器访问 `http://localhost:5173`，使用 `.env` 中配置的种子管理员账号（用户名 `admin`）登录即可。
+### 4）一键运行零 Key 完整演示（自动等待后端就绪并输出可点击入口）
 
-### 4）运行自动化测试、毕业论文基准套件与前端构建检查
+另开终端执行：
+
+```bash
+node scripts/demo-zero-key.mjs
+```
+
+该脚本无需任何外部 API Key，自动轮询 `/actuator/health` 等待后端就绪，并依次完成：
+1. 以种子管理员 `admin` 登录，幂等加载内置 24 篇中文 RAG 语料库与 20 题测试集；
+2. 准备确定性 `demo-mock-good`（15ms）与 `demo-mock-slow`（260ms）渠道，并发完成基准与候选 RAG 评测；
+3. 创建严格可比 Regression Diff（20/20 同 Key 同 Hash）并触发 Fail-Closed 质量门禁（校验拦截 `BLOCKED`）；
+4. 校验候选 Trace 6-Span 链路并在终端直接打印可打开的 **Diff 报告首屏、用例诊断抽屉与候选 Trace 瀑布图** URL。
+
+浏览器访问脚本输出的链接（或 `http://localhost:5173`），使用 `.env` 中的 `admin` 账号登录即可走完完整演示动线。
+
+### 5）运行自动化测试、毕业论文基准套件与前端构建检查
 
 ```bash
 # 后端全量常规测试（216 tests，默认排除 benchmark / benchmark-live，无需外部网络）

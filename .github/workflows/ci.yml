@@ -53,3 +53,70 @@ jobs:
 
       - name: Typecheck and build frontend
         run: npm --prefix frontend run build
+
+  mysql-redis-smoke:
+    name: MySQL 8 + Redis 7 Clean-DB Smoke (Flyway V1-V8 & Zero-Key Demo)
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root_ci_pass
+          MYSQL_DATABASE: tracedelta
+          MYSQL_USER: tracedelta
+          MYSQL_PASSWORD: tracedelta_ci_pass
+        ports:
+          - 13306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uroot -proot_ci_pass"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Package backend jar
+        run: mvn -f backend/pom.xml -B -DskipTests package
+
+      - name: Boot backend against clean MySQL 8 / Redis 7 and run zero-key demo smoke
+        env:
+          TRACEDELTA_DB_URL: jdbc:mysql://127.0.0.1:13306/tracedelta?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+          TRACEDELTA_DB_USER: tracedelta
+          TRACEDELTA_DB_PASSWORD: tracedelta_ci_pass
+          TRACEDELTA_REDIS_HOST: 127.0.0.1
+          TRACEDELTA_REDIS_PORT: 6379
+          TRACEDELTA_ADMIN_PASSWORD: ci-smoke-admin-pass
+        run: |
+          export TRACEDELTA_MASTER_KEY="$(openssl rand -base64 32)"
+          export TRACEDELTA_JWT_SECRET="$(openssl rand -hex 32)"
+          JAR_FILE="$(ls backend/target/tracedelta-backend-*.jar | head -n 1)"
+          java -jar "$JAR_FILE" > backend-smoke.log 2>&1 &
+          BACKEND_PID=$!
+          trap 'kill $BACKEND_PID 2>/dev/null || true' EXIT
+          node scripts/demo-zero-key.mjs
+
+      - name: Print backend smoke log tail on failure
+        if: failure()
+        run: tail -n 120 backend-smoke.log
