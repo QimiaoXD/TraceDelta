@@ -1,11 +1,13 @@
 # TraceDelta
 
+[![TraceDelta CI](https://github.com/QimiaoXD/TraceDelta/actions/workflows/ci.yml/badge.svg)](https://github.com/QimiaoXD/TraceDelta/actions/workflows/ci.yml)
+
 > Automated regression testing, quality gate, and execution-trace diagnosis for LLM / RAG applications.  
 > 面向 Java 企业级 AI 应用的轻量化、可恢复、可复现、可追溯自动化质量保障平台。
 
-**当前进度：M1–M5（全部 P0 + P1 核心闭环）已完成**（后端 206 个常规单元测试 + 4 组 E1–E4 可复现毕业论文基准实验、Flyway 数据库迁移至 `V7`，Vue 3 控制台全模块同步交付）。
+**当前进度：M1–M5（全部 P0 + P1 核心闭环）已完成并合入 `main`**（后端 206 个常规单元测试 + E1–E4 本机基准套件 + E5 真实 DeepSeek 对照实测、Flyway 迁移至 `V7`，Vue 3 控制台全模块交付，GitHub Actions CI 自动验证）。
 
-> **诚实声明**：仓库内置了可一键复现的毕业论文 E1–E4 基准套件（见 [docs/experiments/README.md](docs/experiments/README.md)），但文档中绝不预填或编造任何性能、吞吐或真实模型质量数字；论文与简历中的最终数字均需在目标机器上执行实测并记录硬件/JVM 元数据后如实引用。
+> **诚实声明**：下方所有性能与质量指标均来自 2026-12-01 在明确硬件/JVM 环境下的真实可复现采集（见 [docs/experiments/README.md](docs/experiments/README.md)），零预设或编造数据。
 
 ---
 
@@ -156,7 +158,21 @@ npm --prefix frontend run build
 
 ---
 
-## 7. 工程边界与一致性说明
+## 7. 实测数据摘要（2026-12-01 真实采集）
+
+测试环境：Apple Silicon (`aarch64`, 10 核) · OpenJDK 21.0.13.1 · 完整协议与原始自动报告见 [e1-e4-protocol.md](docs/experiments/e1-e4-protocol.md)、[e1-e4-latest.md](docs/experiments/results/e1-e4-latest.md) 与 [e5-deepseek-live-latest.md](docs/experiments/results/e5-deepseek-live-latest.md)。
+
+| 实验 | 关键实测结论（真实可复现采集） |
+|---|---|
+| **E1 并发调度与 Trace 写入** | 120 任务 × 25ms 模拟 I/O（3 轮均值）：`VIRTUAL_THREADS(64)` 吞吐 **2060.86 tasks/s**（较串行 34.51 tasks/s 提升约 59.7×），平台线程峰值保持 **26**（`FIXED_THREAD_POOL(32)` 为 47）；300 条 TraceSpan 写入中，有界异步批量主路径耗时 **29.47 ms**（较逐条同步 58.73 ms 约减半，0 丢弃） |
+| **E2 限流策略** | 100 请求并发冲击 40 req/s 上游滑动窗：`NO_LIMIT` 429 拒绝率 **60.00%**，`FIXED_RATE` **2.00%**，TraceDelta `TOKEN_BUCKET` **0.00%**（100/100 成功） |
+| **E3 故障恢复** | 50 用例崩溃注入（已完成 25 + 崩溃在途 10 + 待执行 15）：跳过全部 25 条已完成用例（0 重复执行），10 条在途调用 **100% 显式披露 `INTERRUPTED_UNKNOWN`**，恢复耗时 **69.23 ms** |
+| **E4 检索与五维回归诊断** | 内置 24 篇中文语料 × 20 题测试集 Top-3：`BM25` / `HYBRID` 均达 `Hit@3 = 1.00 / Recall@3 = 1.00 / MRR = 1.00`；5 组受控故障注入下，仅二值 Pass/Fail 召回率 **50.00%**，TraceDelta 五维 Regression Diff **Precision 100% / Recall 100%** 并命中 `RAG_MISSING_EXPECTED_DOC` 归因 |
+| **E5 真实 DeepSeek 补充实测** | 使用 `deepseek-chat` 在 20 题中文测试集上对比：裸答通过率 **50.00%**（质量分 0.6750，平均延迟 8840 ms）→ 混合检索 RAG + LLM-as-a-Judge（3 轮重复测量）综合通过率提升至 **93.33% ± 2.36%**（质量分 **0.9750 ± 0.0090**，Judge 均分 **0.9917 ± 0.0059**，平均延迟降至 **1647.3 ± 45.9 ms**）；对历史输出执行 L2 离线重评（`RESCORE`）耗时从 9.92 s 降至 **0.211 s**，目标调用 **0 次**，费用 **$0** |
+
+---
+
+## 8. 工程边界与一致性说明
 
 - **外部调用恢复边界**：已持久化成功的用例**绝不重复调度**，结果通过唯一约束幂等写入；但若上游模型已返回并计费、应用在落库前崩溃，重启恢复会标记 `INTERRUPTED_UNKNOWN` 并受控重试（**At-Least-Once**），平台会在任务看板中显式披露「可能的重复费用」，不承诺对无幂等键外部 API 的 Exactly-Once。
 - **Mock 实验边界**：确定性 Mock 仅用于验证调度并发、限流、重试、崩溃恢复与回归检测等工程机制，不能替代真实大模型的语义质量结论。

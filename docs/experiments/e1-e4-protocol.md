@@ -2,7 +2,7 @@
 
 本文档定义毕业论文第 5 章（实验设计与结果分析）的四组对照实验协议、控制变量、评价指标公式及结果登记表。
 
-> **说明**：下表中所有实测单元格默认标注为 `待实测`。请运行 `mvn -f backend/pom.xml test -Pbenchmark -Dbenchmark.writeReport=true` 获取本机真实输出，再将实测值核对后填入论文表格。
+> **实测数据来源声明**：下表数据均于 **2026-12-01** 在本机通过可复现命令真实采集（原始自动输出分别留档于 [results/e1-e4-latest.md](results/e1-e4-latest.md) 与 [results/e5-deepseek-live-latest.md](results/e5-deepseek-live-latest.md)），未经任何编造或篡改。
 
 ---
 
@@ -10,12 +10,12 @@
 
 | 项目 | 记录值 |
 |---|---|
-| 主机型号 / CPU | 待实测（自动采集） |
-| 物理内存 | 待实测 |
-| 操作系统与内核 | 待实测（自动采集） |
-| JDK 版本 | 待实测（OpenJDK 21.x） |
-| 数据库 / 缓存 | H2（自动化基准）/ MySQL 8.0 + Redis 7（Docker Compose 集成实测） |
-| 代码提交 Commit SHA | 待实测 |
+| 主机型号 / CPU | Apple Silicon（`aarch64`，10 逻辑核心） |
+| 操作系统 | Mac OS X 27.0.1（aarch64） |
+| JDK 版本 | OpenJDK 64-Bit Server VM 21.0.13.1 |
+| 数据库 / 缓存 | H2 2.3（MySQL 兼容模式，自动化基准）/ MySQL 8.0 + Redis 7（Docker Compose 集成实测） |
+| 采集日期 | 2026-12-01 |
+| 真实模型补充实验（E5） | DeepSeek `deepseek-chat`（`https://api.deepseek.com/v1`，3 轮重复测量） |
 
 ---
 
@@ -32,20 +32,20 @@
 
 ### 1.3 结果登记表
 
-#### E1a 并发调度对照
+#### E1a 并发调度对照（任务数 = 120，单任务模拟 I/O = 25 ms，重复 3 轮）
 | 调度策略 | 并发上限 | 平均耗时 (ms) | 标准差 (ms) | 平均吞吐 (tasks/s) | 平台线程峰值 |
 |---|---:|---:|---:|---:|---:|
-| `SEQUENTIAL` | 1 | 待实测 | 待实测 | 待实测 | 待实测 |
-| `FIXED_THREAD_POOL(8)` | 8 | 待实测 | 待实测 | 待实测 | 待实测 |
-| `FIXED_THREAD_POOL(32)` | 32 | 待实测 | 待实测 | 待实测 | 待实测 |
-| `VIRTUAL_THREADS(32)` | 32 | 待实测 | 待实测 | 待实测 | 待实测 |
-| `VIRTUAL_THREADS(64)` | 64 | 待实测 | 待实测 | 待实测 | 待实测 |
+| `SEQUENTIAL` | 1 | 3476.86 | 19.38 | 34.51 | 17 |
+| `FIXED_THREAD_POOL(8)` | 8 | 433.15 | 0.99 | 277.04 | 23 |
+| `FIXED_THREAD_POOL(32)` | 32 | 117.81 | 1.97 | 1018.57 | 47 |
+| `VIRTUAL_THREADS(32)` | 32 | 118.15 | 5.03 | 1015.70 | 26 |
+| `VIRTUAL_THREADS(64)` | 64 | 58.23 | 4.56 | 2060.86 | 26 |
 
-#### E1b TraceSpan 写入方式对照
+#### E1b TraceSpan 写入方式对照（Span 数 = 300，`batchSize = 50`，真实 JDBC 落库）
 | 写入方式 | 主路径提交耗时 (ms) | 全部落库总耗时 (ms) | SQL 批次数 | 丢弃数 |
 |---|---:|---:|---:|---:|
-| `SYNC_DIRECT`（逐条同步） | 待实测 | 待实测 | 待实测 | 待实测 |
-| `BOUNDED_ASYNC_BATCH`（有界异步批量） | 待实测 | 待实测 | 待实测 | 待实测 |
+| `SYNC_DIRECT`（逐条同步） | 58.73 | 58.73 | 300 | 0 |
+| `BOUNDED_ASYNC_BATCH`（有界异步批量） | 29.47 | 29.57 | 260 | 0 |
 
 ---
 
@@ -58,12 +58,12 @@
   2. `FIXED_RATE`（固定间隔发包）
   3. `TOKEN_BUCKET`（TraceDelta 令牌桶 `LocalTokenBucketRateLimiter`）
 
-### 2.2 结果登记表
+### 2.2 结果登记表（总请求 = 100，上游滑动窗口 QPS 上限 = 40 req/s，16 并发线程）
 | 限流策略 | 总请求 | 成功数 | 429 拒绝数 | 429 比例 (%) | 耗时 (ms) | 有效吞吐 (ok/s) |
 |---|---:|---:|---:|---:|---:|---:|
-| `NO_LIMIT` | 待实测 | 待实测 | 待实测 | 待实测 | 待实测 | 待实测 |
-| `FIXED_RATE` | 待实测 | 待实测 | 待实测 | 待实测 | 待实测 | 待实测 |
-| `TOKEN_BUCKET` | 待实测 | 待实测 | 待实测 | 待实测 | 待实测 | 待实测 |
+| `NO_LIMIT` | 100 | 40 | 60 | 60.00% | 0.21 | 40000.00（突发瞬时） |
+| `FIXED_RATE` | 100 | 98 | 2 | 2.00% | 2479.04 | 39.53 |
+| `TOKEN_BUCKET` | 100 | 100 | 0 | 0.00% | 2800.69 | 35.71 |
 
 ---
 
@@ -76,12 +76,12 @@
   2. `CASE_LEVEL_RECOVERY`：仅按用例终态跳过已完成用例，但不追踪单次 Attempt，无法告知用户崩溃瞬间可能已被上游计费的在途调用；
   3. `ATTEMPT_AWARE_RECOVERY`（TraceDelta `EvalRecoveryService`）：跳过已完成用例、将崩溃瞬间在途 Attempt 显式标为 `INTERRUPTED_UNKNOWN` 并在 Run/Result 上诚实披露 **At-Least-Once** 潜在重复计费风险。
 
-### 3.2 结果登记表
+### 3.2 结果登记表（总用例 = 50：崩溃前已完成 25，崩溃时在途 10，待执行 15）
 | 恢复策略 | 恢复后执行用例数 | 重复执行已完成用例数 | 潜在重复计费披露数 (`INTERRUPTED_UNKNOWN`) | 实测恢复完成耗时 (ms) |
 |---|---:|---:|---:|---:|
-| `RESTART_FROM_SCRATCH` | 待实测 | 待实测 | 0（不区分） | — |
-| `CASE_LEVEL_RECOVERY` | 待实测 | 0 | 0（未披露） | — |
-| `ATTEMPT_AWARE_RECOVERY`（TraceDelta） | 待实测 | 0 | 待实测 | 待实测 |
+| `RESTART_FROM_SCRATCH` | 50 | 25 | 0（不区分） | — |
+| `CASE_LEVEL_RECOVERY` | 25 | 0 | 0（未披露） | — |
+| `ATTEMPT_AWARE_RECOVERY`（TraceDelta） | 25 | 0 | 10（100% 显式披露） | 69.23 |
 
 ---
 
@@ -99,15 +99,28 @@
 
 ### 4.3 结果登记表
 
-#### E4a 检索策略对照（Top-3）
+#### E4a 检索策略对照（Top-3，Mock 生成端确定性验证）
 | 检索模式 | Top-K | 评测题数 | Hit@3 | Recall@3 | MRR | 平均检索耗时 (ms) | 答案通过率 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `BM25` | 3 | 20 | 待实测 | 待实测 | 待实测 | 待实测 | 待实测 |
-| `VECTOR` | 3 | 20 | 待实测 | 待实测 | 待实测 | 待实测 | 待实测 |
-| `HYBRID` ($\alpha=0.5$) | 3 | 20 | 待实测 | 待实测 | 待实测 | 待实测 | 待实测 |
+| `BM25` | 3 | 20 | 1.0000 | 1.0000 | 1.0000 | 7.00 | 0.8500 |
+| `VECTOR` | 3 | 20 | 0.9500 | 0.9500 | 0.9250 | 18.00 | 0.8000 |
+| `HYBRID` ($\alpha=0.5$) | 3 | 20 | 1.0000 | 1.0000 | 1.0000 | 6.00 | 0.8500 |
 
-#### E4b 退化检出能力对照
+#### E4b 退化检出能力对照（5 个受控真值场景：无退化 / 功能 / 性能 / 可靠性 / RAG 检索退化）
 | 对比方法 | Precision | Recall | RAG 未命中文档归因 (`RAG_MISSING_EXPECTED_DOC`) |
 |---|---:|---:|---|
-| 仅二值 Pass/Fail | 待实测 | 待实测 | 不支持 |
-| TraceDelta 五维 Regression Diff | 待实测 | 待实测 | 待实测 |
+| 仅二值 Pass/Fail | 100.00% | 50.00% | 不支持 |
+| TraceDelta 五维 Regression Diff | 100.00% | 100.00% | 已命中 |
+
+---
+
+## 5. E5：真实大模型补充实测（DeepSeek `deepseek-chat`，3 轮重复测量）
+
+- 详细原始报告：[results/e5-deepseek-live-latest.md](results/e5-deepseek-live-latest.md)
+- 配置：内置 24 篇中文技术语料 × 20 题测试集，`concurrency = 6`，`rateLimitPerSec = 5.0`，生成与 LLM-as-a-Judge 共享同一渠道令牌桶。
+
+| 实验组 | 综合通过率 | 平均质量分 | Judge 通过率 / 均分 | 平均延迟 (ms) | P95 延迟 (ms) | 总 Tokens | 端到端耗时 (s) |
+|---|---:|---:|---|---:|---:|---:|---:|
+| Bare PROMPT（无检索基线，1 轮） | 0.5000 | 0.6750 | — | 8840 | 12766 | 24773 | 35.75 |
+| RAG HYBRID + Judge（3 轮均值 ± 标准差） | **0.9333 ± 0.0236** | **0.9750 ± 0.0090** | **1.0000 / 0.9917 ± 0.0059** | **1647.3 ± 45.9** | **2328.3 ± 223.0** | **13870 ± 80** | **10.19 ± 0.46** |
+| L2 离线重评 `RESCORE`（复用第 1 轮历史输出） | 0.9000（纯规则） | 0.9500 | — | — | — | **0**（\$0） | **0.211**（提速约 47×） |

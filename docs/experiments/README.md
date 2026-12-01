@@ -36,9 +36,20 @@ mvn -f backend/pom.xml test -Pbenchmark -Dbenchmark.quick=true
 mvn -f backend/pom.xml test -Pbenchmark -Dbenchmark.writeReport=true
 ```
 
+### 真实大模型补充实测模式（E5：OpenAI 兼容接口，默认 DeepSeek）
+
+通过临时环境变量注入 API Key（**严禁将密钥写入文件或提交到 Git**）：
+
+```bash
+TRACEDELTA_LIVE_API_KEY="your-api-key" \
+  mvn -f backend/pom.xml test -Pbenchmark-live -Dbenchmark.writeReport=true
+```
+
 运行完成后，真实采集报告会自动写入：
-- 临时构建目录：`backend/target/benchmark-results/e1-e4-latest.md`
-- 论文数据目录（仅当指定 `-Dbenchmark.writeReport=true`）：`docs/experiments/results/e1-e4-latest.md`
+- 临时构建目录：`backend/target/benchmark-results/`
+- 论文数据目录（仅当指定 `-Dbenchmark.writeReport=true`）：
+  - E1–E4 本机基准：[results/e1-e4-latest.md](results/e1-e4-latest.md)
+  - E5 DeepSeek 真实模型 3 轮补充实测：[results/e5-deepseek-live-latest.md](results/e5-deepseek-live-latest.md)
 
 报告顶部会自动记录当前运行的 **时间戳、JVM 版本、OS/Arch、CPU 核心数**，便于论文中完整交代实验环境并支持复核。
 
