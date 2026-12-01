@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   deleteDiffApi,
   getDiffDetailApi,
   listDiffCasesApi,
+  type DiagnosticClue,
   type DiffAlignmentStatus,
   type DiffCaseItem,
   type DiffReportDetail,
@@ -16,6 +17,7 @@ import {
   listGateResultsApi,
   type GateResultView,
 } from '../api/gate'
+import { getTraceByIdApi, type TraceDetail } from '../api/trace'
 import { useConsoleDataStore } from '../stores/consoleData'
 import TdIcon from '../components/TdIcon.vue'
 import { formatDateTime } from '../utils/format'
@@ -32,6 +34,22 @@ import {
   scoreConclusionMeta,
   statusTagClass,
 } from '../utils/runFormat'
+import { extractTraceTimingBreakdown } from '../utils/traceTiming'
+
+const VALID_DIMENSIONS: RegressionDimension[] = [
+  'FUNCTIONAL',
+  'QUALITY',
+  'PERFORMANCE',
+  'COST',
+  'RELIABILITY',
+]
+const VALID_ALIGNMENTS: Array<'ALL' | DiffAlignmentStatus> = [
+  'ALIGNED',
+  'BASE_ONLY',
+  'CANDIDATE_ONLY',
+  'ALL',
+]
+const VALID_FAIR: Array<'ALL' | 'FAIR' | 'UNFAIR'> = ['ALL', 'FAIR', 'UNFAIR']
 
 const route = useRoute()
 const router = useRouter()
@@ -56,6 +74,14 @@ const keyword = ref('')
 
 const drawerVisible = ref(false)
 const selectedCase = ref<DiffCaseItem | null>(null)
+const hydrated = ref(false)
+
+// Per-case Trace timing cache for the diagnostic drawer
+const traceCache = new Map<string, TraceDetail>()
+const baseTraceDetail = ref<TraceDetail | null>(null)
+const candidateTraceDetail = ref<TraceDetail | null>(null)
+const traceLoading = ref(false)
+const traceLoadNote = ref('')
 
 const filteredCases = computed(() => {
   const q = keyword.value.trim().toLowerCase()
@@ -83,6 +109,20 @@ const filteredCases = computed(() => {
   })
 })
 
+const effectivePairedCoverage = computed(() => {
+  const r = report.value
+  if (!r) return null
+  if (r.pairedCoverageRatio !== null && r.pairedCoverageRatio !== undefined) {
+    return r.pairedCoverageRatio
+  }
+  const unionTotal = r.alignedCases + r.baseOnlyCases + r.candidateOnlyCases
+  return unionTotal > 0 ? r.alignedCases / unionTotal : 0
+})
+
+const totalRegressedCaseCount = computed(() =>
+  cases.value.filter((c) => c.alignmentStatus === 'ALIGNED' && c.anyRegressed).length,
+)
+
 const dimensionCards = computed(() => {
   if (!report.value) return []
   const r = report.value
@@ -104,7 +144,7 @@ const dimensionCards = computed(() => {
     {
       key: 'PERFORMANCE' as RegressionDimension,
       title: '性能退化',
-      desc: `延迟 ≥ ${r.thresholds.latencyRatioThreshold}x 且 +${r.thresholds.latencyMinDeltaMs}ms`,
+      desc: `目标延迟 ≥ ${r.thresholds.latencyRatioThreshold}x 且 +${r.thresholds.latencyMinDeltaMs}ms`,
       count: r.performanceRegressions,
       extra: '',
     },
@@ -125,6 +165,187 @@ const dimensionCards = computed(() => {
   ]
 })
 
+const topRegressions = computed(() =>
+  dimensionCards.value
+    .filter((d) => d.count > 0)
+    .sort((a, b) => b.count - a.count),
+)
+
+const latestGateResult = computed(() => (gateResults.value.length > 0 ? gateResults.value[0] : null))
+
+const baseTiming = computed(() =>
+  extractTraceTimingBreakdown(baseTraceDetail.value, selectedCase.value?.baseLatencyMs),
+)
+
+const candidateTiming = computed(() =>
+  extractTraceTimingBreakdown(candidateTraceDetail.value, selectedCase.value?.candidateLatencyMs),
+)
+
+function formatMsDelta(baseMs: number | null, candMs: number | null): string {
+  if (baseMs === null || candMs === null) return '—'
+  const delta = candMs - baseMs
+  if (delta === 0) return '0 ms'
+  return `${delta > 0 ? '+' : ''}${delta} ms`
+}
+
+function deltaToneClass(baseMs: number | null, candMs: number | null): string {
+  if (baseMs === null || candMs === null) return ''
+  if (candMs > baseMs) return 'delta-neg'
+  if (candMs < baseMs) return 'delta-pos'
+  return ''
+}
+
+function buildQueryFromState(overrideCaseKey?: string | null): LocationQueryRaw {
+  const q: LocationQueryRaw = {}
+  if (activeDimension.value !== 'ALL') q.dim = activeDimension.value
+  if (onlyRegressed.value) q.regressed = '1'
+  if (alignmentFilter.value !== 'ALIGNED') q.align = alignmentFilter.value
+  if (fairFilter.value !== 'ALL') q.fair = fairFilter.value
+  if (keyword.value.trim()) q.q = keyword.value.trim()
+  const caseKey =
+    overrideCaseKey !== undefined
+      ? overrideCaseKey
+      : drawerVisible.value && selectedCase.value
+        ? selectedCase.value.caseKey
+        : null
+  if (caseKey) q.case = caseKey
+  return q
+}
+
+function serializeQuery(q: Record<string, unknown>): string {
+  const keys = Object.keys(q)
+    .filter((k) => q[k] !== undefined && q[k] !== null && q[k] !== '')
+    .sort()
+  return keys.map((k) => `${k}=${String(q[k])}`).join('&')
+}
+
+function syncQueryState() {
+  if (!hydrated.value) return
+  const nextQuery = buildQueryFromState()
+  if (serializeQuery(nextQuery as Record<string, unknown>) === serializeQuery(route.query as Record<string, unknown>)) {
+    return
+  }
+  router.replace({ query: nextQuery })
+}
+
+function hydrateFromRouteQuery() {
+  const q = route.query
+  const dim = typeof q.dim === 'string' && VALID_DIMENSIONS.includes(q.dim as RegressionDimension)
+    ? (q.dim as RegressionDimension)
+    : 'ALL'
+  const reg = q.regressed === '1' || q.regressed === 'true'
+  const align = typeof q.align === 'string' && VALID_ALIGNMENTS.includes(q.align as 'ALL' | DiffAlignmentStatus)
+    ? (q.align as 'ALL' | DiffAlignmentStatus)
+    : 'ALIGNED'
+  const fair = typeof q.fair === 'string' && VALID_FAIR.includes(q.fair as 'ALL' | 'FAIR' | 'UNFAIR')
+    ? (q.fair as 'ALL' | 'FAIR' | 'UNFAIR')
+    : 'ALL'
+  const kw = typeof q.q === 'string' ? q.q : ''
+
+  activeDimension.value = dim
+  onlyRegressed.value = reg
+  alignmentFilter.value = align
+  fairFilter.value = fair
+  keyword.value = kw
+
+  const targetCaseKey = typeof q.case === 'string' ? q.case : ''
+  if (targetCaseKey) {
+    const matched = cases.value.find((c) => c.caseKey === targetCaseKey) ?? null
+    if (matched) {
+      selectedCase.value = matched
+      drawerVisible.value = true
+      void loadCaseTraces(matched)
+    } else {
+      selectedCase.value = null
+      drawerVisible.value = false
+    }
+  } else {
+    drawerVisible.value = false
+  }
+}
+
+function buildTraceLink(traceId: string, side: 'base' | 'candidate', focusKind?: string | null) {
+  const returnQuery = buildQueryFromState(selectedCase.value?.caseKey ?? null)
+  const resolved = router.resolve({
+    path: `/diffs/${diffId.value}`,
+    query: returnQuery,
+  })
+  const query: LocationQueryRaw = {
+    returnTo: resolved.fullPath,
+    fromDiff: String(diffId.value),
+    side,
+  }
+  if (selectedCase.value?.caseKey) {
+    query.fromCase = selectedCase.value.caseKey
+  }
+  if (focusKind) {
+    query.focusKind = focusKind
+  }
+  return {
+    path: `/traces/${traceId}`,
+    query,
+  }
+}
+
+function clueRelationNote(clue: DiagnosticClue, item: DiffCaseItem): string | null {
+  if (clue.spanKind === 'EVALUATOR') {
+    if (clue.code === 'SPAN_LATENCY_DELTA') {
+      const baseNote =
+        '口径关系：该耗时变化位于评分阶段（EVALUATOR），会计入「端到端总耗时」，但不计入性能退化（PERFORMANCE）判定口径（性能退化仅按目标调用耗时 LLM_CALL / HTTP_CALL 判定）。'
+      if (item.performanceRegressed) {
+        return `${baseNote}本用例同时触发了性能退化，说明目标调用耗时本身也达到退化阈值，建议结合上方目标调用耗时与候选 Trace 核查。`
+      }
+      return `${baseNote}本用例未触发性能退化，属于评分侧耗时波动。`
+    }
+    if (clue.code === 'FIRST_FAILED_ASSERTION') {
+      return '口径关系：该线索指向评分阶段（EVALUATOR）的断言失败，是功能退化（FUNCTIONAL）判定依据，与性能退化耗时指标相互独立。'
+    }
+    return '口径关系：该线索归属评分阶段（EVALUATOR），仅影响评分结论与端到端总耗时，不直接触发目标性能退化判定。'
+  }
+  if (
+    (clue.spanKind === 'LLM_CALL' || clue.spanKind === 'HTTP_CALL') &&
+    clue.code === 'SPAN_LATENCY_DELTA'
+  ) {
+    return '口径关系：该线索直接对应目标调用耗时，与触发性能退化（PERFORMANCE）判定的指标同源。'
+  }
+  return null
+}
+
+async function fetchTraceCached(traceId: string | null): Promise<TraceDetail | null> {
+  if (!traceId) return null
+  const hit = traceCache.get(traceId)
+  if (hit) return hit
+  const detail = await getTraceByIdApi(traceId)
+  traceCache.set(traceId, detail)
+  return detail
+}
+
+async function loadCaseTraces(item: DiffCaseItem) {
+  baseTraceDetail.value = null
+  candidateTraceDetail.value = null
+  traceLoadNote.value = ''
+  if (!item.baseTraceId && !item.candidateTraceId) return
+
+  traceLoading.value = true
+  try {
+    const [bRes, cRes] = await Promise.allSettled([
+      fetchTraceCached(item.baseTraceId),
+      fetchTraceCached(item.candidateTraceId),
+    ])
+    // Guard against stale response if user switched cases quickly
+    if (selectedCase.value?.id !== item.id) return
+    if (bRes.status === 'fulfilled') baseTraceDetail.value = bRes.value
+    if (cRes.status === 'fulfilled') candidateTraceDetail.value = cRes.value
+    if (bRes.status === 'rejected' || cRes.status === 'rejected') {
+      traceLoadNote.value = '部分 Trace 详情暂不可用，评分耗时与端到端耗时可能缺失，目标调用耗时不受影响。'
+    }
+  } finally {
+    if (selectedCase.value?.id === item.id) {
+      traceLoading.value = false
+    }
+  }
+}
+
 function toggleDimension(dim: RegressionDimension) {
   if (activeDimension.value === dim) {
     activeDimension.value = 'ALL'
@@ -134,9 +355,24 @@ function toggleDimension(dim: RegressionDimension) {
   }
 }
 
+function focusDimensionFromHero(dim: RegressionDimension) {
+  activeDimension.value = dim
+  alignmentFilter.value = 'ALIGNED'
+  const el = document.getElementById('diff-cases-section')
+  el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
 function openCaseDrawer(item: DiffCaseItem) {
   selectedCase.value = item
   drawerVisible.value = true
+  void loadCaseTraces(item)
+}
+
+function resetFilters() {
+  activeDimension.value = 'ALL'
+  onlyRegressed.value = false
+  fairFilter.value = 'ALL'
+  keyword.value = ''
 }
 
 function severityTone(severity: string): 'danger' | 'warning' | 'neutral' {
@@ -146,6 +382,7 @@ function severityTone(severity: string): 'danger' | 'warning' | 'neutral' {
 }
 
 async function fetchAll() {
+  hydrated.value = false
   loading.value = true
   loadError.value = ''
   try {
@@ -164,6 +401,8 @@ async function fetchAll() {
       selectedGateRuleId.value = diffGateRules.value[0].id
     }
     store.rememberDiffName(detail.id, detail.name)
+    hydrateFromRouteQuery()
+    hydrated.value = true
   } catch (err) {
     loadError.value = err instanceof Error ? err.message : '加载回归对比报告失败'
   } finally {
@@ -209,6 +448,10 @@ async function handleDelete() {
   router.push('/diffs')
 }
 
+watch(
+  [activeDimension, onlyRegressed, alignmentFilter, fairFilter, keyword, drawerVisible, selectedCase],
+  syncQueryState,
+)
 watch(diffId, fetchAll)
 onMounted(fetchAll)
 </script>
@@ -261,25 +504,106 @@ onMounted(fetchAll)
         </div>
       </section>
 
-      <!-- Inline DIFF Quality Gate Panel -->
-      <section class="panel-card">
-        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap">
-          <div style="display: flex; align-items: center; gap: 8px">
-            <TdIcon name="shield-check" :size="15" />
-            <strong>Diff 级质量门禁</strong>
-            <span v-if="gateResults.length > 0" :class="statusTagClass(gateStatusMeta(gateResults[0].status).tone)">
-              <TdIcon :name="gateStatusMeta(gateResults[0].status).icon" :size="12" />
-              <span>{{ gateStatusMeta(gateResults[0].status).label }}</span>
+      <!-- Above-the-Fold Decision Strip: Comparability / Primary Regressions / Quality Gate -->
+      <section class="decision-strip" aria-label="回归报告首屏决策摘要">
+        <!-- 1. Comparable Sample Summary -->
+        <article class="decision-card">
+          <div class="decision-card-head">
+            <span class="decision-k">可比样本与公平性</span>
+            <span
+              :class="statusTagClass(
+                report.scoringConfigCompatible === false || (effectivePairedCoverage ?? 1) < 1 || report.unfairCases > 0
+                  ? 'warning'
+                  : 'success',
+              )"
+            >
+              <TdIcon
+                :name="
+                  report.scoringConfigCompatible === false || (effectivePairedCoverage ?? 1) < 1 || report.unfairCases > 0
+                    ? 'alert-triangle'
+                    : 'check-circle'
+                "
+                :size="11"
+              />
+              <span>
+                {{
+                  report.scoringConfigCompatible === false
+                    ? '评分不兼容'
+                    : (effectivePairedCoverage ?? 1) < 1
+                      ? '样本非全覆盖'
+                      : report.unfairCases > 0
+                        ? '含哈希变更'
+                        : '严格可比'
+                }}
+              </span>
             </span>
-            <span v-else style="font-size: 12px; color: var(--td-text-secondary)">尚未执行判定</span>
           </div>
-          <div style="display: flex; gap: 8px; align-items: center">
+          <div class="decision-main mono">
+            <strong>{{ report.fairAlignedCases }}</strong>
+            <span class="decision-main-sub">/ {{ report.alignedCases }} 条同 Key 同 Hash</span>
+          </div>
+          <div class="decision-foot mono">
+            <span>覆盖率 {{ formatPercent(effectivePairedCoverage) }}</span>
+            <span>·</span>
+            <span>哈希变更 {{ report.unfairCases }}</span>
+            <span>·</span>
+            <span>单边 {{ report.baseOnlyCases }}/{{ report.candidateOnlyCases }}</span>
+          </div>
+        </article>
+
+        <!-- 2. Primary Regressions Summary -->
+        <article class="decision-card">
+          <div class="decision-card-head">
+            <span class="decision-k">主要退化概览</span>
+            <span class="micro-badge mono">
+              退化用例 {{ totalRegressedCaseCount }} / {{ report.alignedCases }}
+            </span>
+          </div>
+          <div v-if="topRegressions.length > 0" class="decision-reg-list">
+            <button
+              v-for="item in topRegressions.slice(0, 3)"
+              :key="item.key"
+              type="button"
+              class="decision-reg-pill"
+              :class="{ 'is-active': activeDimension === item.key }"
+              @click="focusDimensionFromHero(item.key)"
+            >
+              <span>{{ item.title }}</span>
+              <strong class="mono">{{ item.count }}</strong>
+            </button>
+          </div>
+          <div v-else class="decision-zero-state">
+            <span :class="statusTagClass('success')">
+              <TdIcon name="check-circle" :size="12" />
+              <span>五维零退化</span>
+            </span>
+          </div>
+          <div class="decision-foot">
+            点击退化维度可直接定位到下方逐题诊断列表
+          </div>
+        </article>
+
+        <!-- 3. Inline DIFF Quality Gate Summary & Action -->
+        <article class="decision-card">
+          <div class="decision-card-head">
+            <span class="decision-k">Diff 质量门禁判定</span>
+            <span
+              v-if="latestGateResult"
+              :class="statusTagClass(gateStatusMeta(latestGateResult.status).tone)"
+            >
+              <TdIcon :name="gateStatusMeta(latestGateResult.status).icon" :size="11" />
+              <span>{{ gateStatusMeta(latestGateResult.status).label }}</span>
+            </span>
+            <span v-else class="micro-badge">尚未执行判定</span>
+          </div>
+
+          <div class="gate-inline-controls">
             <el-select
               v-if="diffGateRules.length > 0"
               v-model="selectedGateRuleId"
               size="small"
               placeholder="选择 DIFF 门禁规则"
-              style="width: 220px"
+              class="gate-rule-select"
             >
               <el-option v-for="r in diffGateRules" :key="r.id" :label="r.name" :value="r.id" />
             </el-select>
@@ -295,15 +619,29 @@ onMounted(fetchAll)
             </button>
             <router-link v-else to="/gates" class="btn btn--secondary btn--sm">前往配置规则</router-link>
           </div>
+
+          <div v-if="latestGateResult" class="decision-foot mono">
+            规则：{{ latestGateResult.gateRuleNameSnapshot }} ·
+            通过 {{ latestGateResult.triggers.filter((t) => t.passed).length }}/{{ latestGateResult.triggers.length }} 项
+          </div>
+          <div v-else class="decision-foot">
+            遵循 Fail-Closed：先验可比性与评分口径，再核验五维阈值
+          </div>
+        </article>
+      </section>
+
+      <!-- Gate Triggers Detail Strip (only when gate has been executed) -->
+      <section v-if="latestGateResult && latestGateResult.triggers.length > 0" class="panel-card gate-triggers-panel">
+        <div class="gate-triggers-head">
+          <strong class="section-sub-title">最新门禁逐项核验明细</strong>
+          <span class="cell-muted mono">{{ formatDateTime(latestGateResult.evaluatedAt) }}</span>
         </div>
-        <div v-if="gateResults.length > 0" style="margin-top: 10px; display: flex; flex-direction: column; gap: 6px">
-          <div
-            v-for="(t, idx) in gateResults[0].triggers"
-            :key="idx"
-            style="display: flex; justify-content: space-between; align-items: center; font-size: 12px; padding: 6px 10px; border-radius: 6px; background: var(--td-bg-subtle)"
-          >
-            <span>{{ t.message }}</span>
-            <span :class="statusTagClass(t.passed ? 'success' : 'danger')">{{ t.passed ? '通过' : '拦截' }}</span>
+        <div class="gate-trigger-list">
+          <div v-for="(t, idx) in latestGateResult.triggers" :key="idx" class="gate-trigger-row">
+            <span class="gate-trigger-msg">{{ t.message }}</span>
+            <span :class="statusTagClass(t.passed ? 'success' : 'danger')">
+              {{ t.passed ? '通过' : '拦截' }}
+            </span>
           </div>
         </div>
       </section>
@@ -405,7 +743,7 @@ onMounted(fetchAll)
           </div>
 
           <div class="metric-item">
-            <span class="metric-label">P95 / 平均延迟</span>
+            <span class="metric-label">目标调用 P95 / 平均延迟</span>
             <strong class="metric-value mono">
               {{ formatLatency(report.baseP95LatencyMs) }} → {{ formatLatency(report.candidateP95LatencyMs) }}
             </strong>
@@ -415,7 +753,7 @@ onMounted(fetchAll)
           </div>
 
           <div class="metric-item">
-            <span class="metric-label">总 Tokens / 估算费用</span>
+            <span class="metric-label">总 Tokens / 累计费用</span>
             <strong class="metric-value mono">
               {{ report.baseTotalTokens.toLocaleString() }} → {{ report.candidateTotalTokens.toLocaleString() }}
             </strong>
@@ -462,8 +800,8 @@ onMounted(fetchAll)
         <div class="section-head">
           <h2 class="section-sub-title">分断言类型通过率对比（定位格式错 vs 内容错）</h2>
         </div>
-        <div class="data-table-wrap" style="border: none; border-radius: 0">
-          <table class="data-table">
+        <div class="data-table-wrap table-embedded">
+          <table class="data-table eval-delta-table">
             <thead>
               <tr>
                 <th>评分器类型</th>
@@ -497,7 +835,7 @@ onMounted(fetchAll)
       </section>
 
       <!-- Case-Level Diff Filters & Table -->
-      <div class="view-toolbar">
+      <div id="diff-cases-section" class="view-toolbar">
         <div class="view-toolbar-group">
           <div class="seg-control seg-control--sm" role="group" aria-label="按对齐状态筛选">
             <button
@@ -573,30 +911,33 @@ onMounted(fetchAll)
           <button
             v-if="activeDimension !== 'ALL' || onlyRegressed || fairFilter !== 'ALL' || keyword.trim()"
             type="button"
-            class="btn btn--ghost btn--sm"
-            style="margin-left: 6px"
-            @click="activeDimension = 'ALL'; onlyRegressed = false; fairFilter = 'ALL'; keyword = ''"
+            class="btn btn--ghost btn--sm reset-filter-btn"
+            @click="resetFilters"
           >
             重置筛选
           </button>
         </span>
       </div>
 
-      <div class="data-table-wrap">
-        <table class="data-table">
+      <div class="data-table-wrap" tabindex="0" aria-label="逐题回归对比表（窄屏可横向滚动）">
+        <table class="data-table diff-case-table">
           <thead>
             <tr>
               <th>case_key</th>
               <th>退化维度</th>
               <th>评分结论 / 质量分</th>
-              <th class="col-num">延迟变化</th>
+              <th class="col-num">目标调用延迟</th>
               <th class="col-num">Tokens 变化</th>
               <th>首要诊断线索（规则化 Span 对比）</th>
               <th class="col-actions">回放 / 详情</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="c in filteredCases" :key="c.id">
+            <tr
+              v-for="c in filteredCases"
+              :key="c.id"
+              :class="{ 'is-active-row': selectedCase?.id === c.id }"
+            >
               <td class="mono">
                 <div class="case-key-row">
                   <strong>{{ c.caseKey }}</strong>
@@ -653,7 +994,7 @@ onMounted(fetchAll)
               </td>
               <td>
                 <div v-if="c.diagnostics?.clues?.length > 0" class="clue-preview">
-                  <span v-if="c.diagnostics.primaryStep" class="micro-badge mono" style="margin-right: 6px">
+                  <span v-if="c.diagnostics.primaryStep" class="micro-badge mono clue-step-badge">
                     {{ c.diagnostics.primaryStep }}
                   </span>
                   <span>{{ c.diagnostics.clues[0].summary }}</span>
@@ -678,7 +1019,7 @@ onMounted(fetchAll)
       <el-drawer
         v-model="drawerVisible"
         :title="selectedCase ? `回归诊断 · ${selectedCase.caseKey}` : '回归诊断'"
-        size="720px"
+        size="min(760px, 94vw)"
       >
         <div v-if="selectedCase" class="drawer-stack">
           <div class="drawer-meta-bar">
@@ -699,11 +1040,11 @@ onMounted(fetchAll)
             </span>
           </div>
 
-          <!-- One-Click Trace Waterfall Replay Jumps -->
-          <section class="trace-jump-bar">
+          <!-- One-Click Trace Waterfall Replay Jumps (preserve full Diff filter + drawer context) -->
+          <section class="trace-jump-bar" aria-label="Trace 瀑布图跳转">
             <router-link
               v-if="selectedCase.baseTraceId"
-              :to="`/traces/${selectedCase.baseTraceId}`"
+              :to="buildTraceLink(selectedCase.baseTraceId, 'base', selectedCase.diagnostics?.primaryStep)"
               class="btn btn--secondary btn--sm"
             >
               <TdIcon name="layers" :size="13" />
@@ -711,17 +1052,100 @@ onMounted(fetchAll)
             </router-link>
             <router-link
               v-if="selectedCase.candidateTraceId"
-              :to="`/traces/${selectedCase.candidateTraceId}`"
+              :to="buildTraceLink(selectedCase.candidateTraceId, 'candidate', selectedCase.diagnostics?.primaryStep)"
               class="btn btn--primary btn--sm"
             >
               <TdIcon name="layers" :size="13" />
               <span>查看候选 Trace 瀑布图</span>
             </router-link>
+            <span class="trace-return-hint">跳转后点击「返回回归诊断」可保留当前筛选与抽屉</span>
           </section>
 
-          <!-- Side-by-side Metrics Comparison -->
+          <!-- Explicit 3-Layer Latency Breakdown: Target vs Evaluator vs End-to-End -->
+          <section class="drawer-section" aria-label="耗时口径拆解">
+            <div class="drawer-sec-head">
+              <h3>耗时口径拆解（目标调用 vs 评分 vs 端到端）</h3>
+              <span v-if="traceLoading" class="cell-muted mono">正在读取 Trace Span…</span>
+            </div>
+
+            <div class="timing-grid mono">
+              <div class="timing-card timing-card--primary">
+                <div class="timing-card-head">
+                  <span class="kv-title">目标调用耗时</span>
+                  <span class="micro-badge">性能退化判定口径</span>
+                </div>
+                <div class="timing-val">
+                  {{ formatLatency(selectedCase.baseLatencyMs) }} →
+                  <strong>{{ formatLatency(selectedCase.candidateLatencyMs) }}</strong>
+                </div>
+                <div class="timing-sub">
+                  <span :class="deltaToneClass(selectedCase.baseLatencyMs, selectedCase.candidateLatencyMs)">
+                    {{ formatMsDelta(selectedCase.baseLatencyMs, selectedCase.candidateLatencyMs) }}
+                  </span>
+                  <span v-if="selectedCase.latencyRatio !== null">
+                    （{{ formatRatio(selectedCase.latencyRatio) }}）
+                  </span>
+                </div>
+                <p class="timing-explain">
+                  仅计入 LLM_CALL / HTTP_CALL 目标调用耗时，直接用于 PERFORMANCE 退化判定。
+                </p>
+              </div>
+
+              <div class="timing-card">
+                <div class="timing-card-head">
+                  <span class="kv-title">评分阶段耗时</span>
+                  <span class="micro-badge">EVALUATOR</span>
+                </div>
+                <div class="timing-val">
+                  {{ formatLatency(baseTiming.evaluatorLatencyMs) }} →
+                  <strong>{{ formatLatency(candidateTiming.evaluatorLatencyMs) }}</strong>
+                </div>
+                <div class="timing-sub">
+                  <span :class="deltaToneClass(baseTiming.evaluatorLatencyMs, candidateTiming.evaluatorLatencyMs)">
+                    {{ formatMsDelta(baseTiming.evaluatorLatencyMs, candidateTiming.evaluatorLatencyMs) }}
+                  </span>
+                </div>
+                <p class="timing-explain">
+                  规则断言与 LLM Judge 评分开销，计入端到端耗时，不计入目标性能退化判定。
+                </p>
+              </div>
+
+              <div class="timing-card">
+                <div class="timing-card-head">
+                  <span class="kv-title">端到端总耗时</span>
+                  <span class="micro-badge">Trace 全链路</span>
+                </div>
+                <div class="timing-val">
+                  {{ formatLatency(baseTiming.endToEndDurationMs) }} →
+                  <strong>{{ formatLatency(candidateTiming.endToEndDurationMs) }}</strong>
+                </div>
+                <div class="timing-sub">
+                  <span :class="deltaToneClass(baseTiming.endToEndDurationMs, candidateTiming.endToEndDurationMs)">
+                    {{ formatMsDelta(baseTiming.endToEndDurationMs, candidateTiming.endToEndDurationMs) }}
+                  </span>
+                </div>
+                <p class="timing-explain">
+                  与瀑布图总时长一致，含渲染、检索、重试、目标调用及评分全流程。
+                </p>
+              </div>
+            </div>
+
+            <p v-if="traceLoadNote" class="timing-note">{{ traceLoadNote }}</p>
+            <div
+              v-if="baseTiming.retrievalLatencyMs !== null || candidateTiming.retrievalLatencyMs !== null"
+              class="retrieval-timing-bar mono"
+            >
+              <span class="kv-title">附：RAG 检索阶段（RETRIEVAL）</span>
+              <span>
+                {{ formatLatency(baseTiming.retrievalLatencyMs) }} →
+                <strong>{{ formatLatency(candidateTiming.retrievalLatencyMs) }}</strong>
+              </span>
+            </div>
+          </section>
+
+          <!-- Side-by-side Non-Latency Metrics Comparison -->
           <section class="drawer-section">
-            <h3>基准 vs 候选指标对比</h3>
+            <h3>基准 vs 候选核心指标</h3>
             <div class="compare-kv-grid mono">
               <div class="compare-kv-card">
                 <div class="kv-title">执行状态</div>
@@ -743,27 +1167,14 @@ onMounted(fetchAll)
                 </div>
               </div>
               <div class="compare-kv-card">
-                <div class="kv-title">延迟</div>
-                <div>
-                  {{ formatLatency(selectedCase.baseLatencyMs) }} →
-                  <strong>{{ formatLatency(selectedCase.candidateLatencyMs) }}</strong>
-                  ({{ formatRatio(selectedCase.latencyRatio) }})
-                </div>
-              </div>
-              <div class="compare-kv-card">
-                <div class="kv-title">总 Tokens</div>
+                <div class="kv-title">总 Tokens / 累计费用</div>
                 <div>
                   {{ selectedCase.baseTokens ?? '—' }} →
                   <strong>{{ selectedCase.candidateTokens ?? '—' }}</strong>
                   ({{ formatRatio(selectedCase.tokenRatio) }})
                 </div>
-              </div>
-              <div class="compare-kv-card">
-                <div class="kv-title">估算费用</div>
-                <div>
-                  {{ formatCostUsd(selectedCase.baseCostUsd) }} →
-                  <strong>{{ formatCostUsd(selectedCase.candidateCostUsd) }}</strong>
-                  ({{ formatRatio(selectedCase.costRatio) }})
+                <div class="cell-sub">
+                  {{ formatCostUsd(selectedCase.baseCostUsd) }} → {{ formatCostUsd(selectedCase.candidateCostUsd) }}
                 </div>
               </div>
             </div>
@@ -775,12 +1186,14 @@ onMounted(fetchAll)
 
           <!-- Deterministic Rule-Based Span Diagnostic Clues -->
           <section class="drawer-section">
-            <h3>
-              规则化 Span 诊断线索
-              <span v-if="selectedCase.diagnostics?.primaryStep" class="micro-badge mono" style="margin-left: 6px">
-                首要差异步骤：{{ selectedCase.diagnostics.primaryStep }}
-              </span>
-            </h3>
+            <div class="drawer-sec-head">
+              <h3>
+                规则化 Span 诊断线索
+                <span v-if="selectedCase.diagnostics?.primaryStep" class="micro-badge mono clue-step-badge">
+                  首要差异步骤：{{ selectedCase.diagnostics.primaryStep }}
+                </span>
+              </h3>
+            </div>
             <p v-if="!selectedCase.diagnostics?.clues?.length" class="cell-muted">
               未检测到显著执行链路差异或失败断言线索。
             </p>
@@ -791,11 +1204,24 @@ onMounted(fetchAll)
                 class="clue-card"
               >
                 <div class="clue-head">
-                  <span :class="statusTagClass(severityTone(clue.severity))">{{ clue.severity }}</span>
-                  <span class="micro-badge mono">{{ clue.code }}</span>
-                  <span v-if="clue.spanKind" class="micro-badge mono">{{ clue.spanKind }}</span>
+                  <div class="clue-head-badges">
+                    <span :class="statusTagClass(severityTone(clue.severity))">{{ clue.severity }}</span>
+                    <span class="micro-badge mono">{{ clue.code }}</span>
+                    <span v-if="clue.spanKind" class="micro-badge mono">{{ clue.spanKind }}</span>
+                  </div>
+                  <router-link
+                    v-if="selectedCase.candidateTraceId && clue.spanKind"
+                    :to="buildTraceLink(selectedCase.candidateTraceId, 'candidate', clue.spanKind)"
+                    class="btn btn--ghost btn--sm clue-jump-btn"
+                  >
+                    <span>定位 {{ clue.spanKind }}</span>
+                    <TdIcon name="chevron-right" :size="12" />
+                  </router-link>
                 </div>
                 <p class="clue-summary">{{ clue.summary }}</p>
+                <p v-if="clueRelationNote(clue, selectedCase)" class="clue-relation-note">
+                  {{ clueRelationNote(clue, selectedCase) }}
+                </p>
               </div>
             </div>
           </section>
@@ -832,6 +1258,148 @@ onMounted(fetchAll)
 .compare-arrow {
   color: var(--td-text-secondary);
   font-weight: 600;
+}
+
+/* Above-the-fold Decision Strip */
+.decision-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.decision-card {
+  background-color: var(--td-bg-surface);
+  border: 1px solid var(--td-border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.decision-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.decision-k {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--td-text-secondary);
+}
+
+.decision-main {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.decision-main strong {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--td-text-primary);
+}
+
+.decision-main-sub {
+  font-size: 12.5px;
+  color: var(--td-text-secondary);
+}
+
+.decision-foot {
+  font-size: 12px;
+  color: var(--td-text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  line-height: 1.4;
+}
+
+.decision-reg-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.decision-reg-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--td-danger-border);
+  background-color: var(--td-danger-bg);
+  color: var(--td-danger-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+
+.decision-reg-pill:hover,
+.decision-reg-pill.is-active {
+  border-color: var(--td-danger);
+}
+
+.decision-zero-state {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+}
+
+.gate-inline-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gate-rule-select {
+  flex: 1;
+  min-width: 150px;
+}
+
+.gate-triggers-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gate-triggers-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gate-trigger-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gate-trigger-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--td-bg-subtle);
+  border: 1px solid var(--td-border);
+}
+
+.gate-trigger-msg {
+  color: var(--td-text-primary);
+  line-height: 1.45;
 }
 
 .notice-banner {
@@ -978,6 +1546,28 @@ onMounted(fetchAll)
   margin: 0;
   font-size: 14px;
   font-weight: 600;
+  color: var(--td-text-primary);
+}
+
+.table-embedded {
+  border: none;
+  border-radius: 0;
+}
+
+.eval-delta-table {
+  min-width: 520px;
+}
+
+.diff-case-table {
+  min-width: 880px;
+}
+
+.diff-case-table tbody tr.is-active-row {
+  background-color: var(--td-bg-subtle);
+}
+
+.reset-filter-btn {
+  margin-left: 6px;
 }
 
 .case-key-row {
@@ -1011,6 +1601,11 @@ onMounted(fetchAll)
   color: var(--td-text-primary);
 }
 
+.clue-step-badge {
+  margin-right: 6px;
+  margin-left: 4px;
+}
+
 .empty-cell {
   text-align: center;
   padding: 28px 16px;
@@ -1031,11 +1626,97 @@ onMounted(fetchAll)
   flex-wrap: wrap;
 }
 
+.trace-return-hint {
+  font-size: 12px;
+  color: var(--td-text-secondary);
+}
+
+.drawer-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
 .drawer-section h3 {
   margin: 0 0 10px;
   font-size: 13.5px;
   font-weight: 600;
   color: var(--td-text-primary);
+}
+
+.drawer-sec-head h3 {
+  margin: 0;
+}
+
+/* 3-Layer Timing Breakdown Grid */
+.timing-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.timing-card {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--td-border);
+  background-color: var(--td-bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.timing-card--primary {
+  border-color: var(--td-border-strong);
+  background-color: var(--td-bg-surface);
+}
+
+.timing-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.timing-val {
+  font-size: 13.5px;
+  color: var(--td-text-primary);
+}
+
+.timing-sub {
+  font-size: 12px;
+  color: var(--td-text-secondary);
+}
+
+.timing-explain {
+  margin: 2px 0 0;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--td-text-secondary);
+}
+
+.timing-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--td-warning-text);
+}
+
+.retrieval-timing-bar {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--td-border);
+  background-color: var(--td-bg-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
 }
 
 .compare-kv-grid {
@@ -1056,6 +1737,11 @@ onMounted(fetchAll)
   font-size: 11.5px;
   color: var(--td-text-secondary);
   margin-bottom: 4px;
+}
+
+.timing-card-head .kv-title,
+.retrieval-timing-bar .kv-title {
+  margin-bottom: 0;
 }
 
 .hash-diff {
@@ -1079,20 +1765,34 @@ onMounted(fetchAll)
 }
 
 .clue-card {
-  padding: 10px 12px;
+  padding: 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--td-border);
   background-color: var(--td-bg-subtle);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .clue-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.clue-head-badges {
+  display: flex;
+  align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.clue-jump-btn {
+  padding: 2px 8px;
+  height: 26px;
+  font-size: 12px;
 }
 
 .clue-summary {
@@ -1102,9 +1802,30 @@ onMounted(fetchAll)
   color: var(--td-text-primary);
 }
 
+.clue-relation-note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  border-left: 2px solid var(--td-border-strong);
+  background-color: var(--td-bg-surface);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--td-text-secondary);
+}
+
 @media (max-width: 1024px) {
+  .decision-strip {
+    grid-template-columns: 1fr;
+  }
+
   .dim-cards-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .timing-grid {
+    grid-template-columns: 1fr;
   }
 }
 

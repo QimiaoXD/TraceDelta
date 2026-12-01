@@ -9,9 +9,11 @@ const props = withDefaults(
   defineProps<{
     trace: TraceDetail
     compact?: boolean
+    preferredSpanKind?: string | null
   }>(),
   {
     compact: false,
+    preferredSpanKind: null,
   },
 )
 
@@ -26,6 +28,7 @@ interface WaterfallRow {
 
 const selectedSpanId = ref<string | null>(null)
 const liveAnnouncement = ref('')
+const rowButtonRefs = ref<HTMLButtonElement[]>([])
 
 const rows = computed<WaterfallRow[]>(() => {
   const spans = props.trace.spans ?? []
@@ -83,23 +86,60 @@ const rows = computed<WaterfallRow[]>(() => {
   return ordered
 })
 
+function pickInitialSpan(list: WaterfallRow[], preferredKind?: string | null): WaterfallRow {
+  if (preferredKind) {
+    const matched = list.filter((r) => r.span.spanKind === preferredKind)
+    if (matched.length > 0) {
+      return matched.reduce((best, cur) => (cur.span.durationMs > best.span.durationMs ? cur : best), matched[0])
+    }
+  }
+  return (
+    list.find((r) => r.span.spanKind === 'LLM_CALL' || r.span.spanKind === 'HTTP_CALL') ??
+    list[0]
+  )
+}
+
 watch(
-  rows,
-  (list) => {
+  [rows, () => props.preferredSpanKind],
+  ([list, preferredKind], [, prevPreferred]) => {
     if (list.length === 0) {
       selectedSpanId.value = null
       return
     }
-    if (!selectedSpanId.value || !list.some((r) => r.span.spanId === selectedSpanId.value)) {
-      // Auto-select the most informative leaf span (LLM_CALL or HTTP_CALL) if available
-      const leaf =
-        list.find((r) => r.span.spanKind === 'LLM_CALL' || r.span.spanKind === 'HTTP_CALL') ??
-        list[0]
-      selectedSpanId.value = leaf.span.spanId
+    const kindChanged = preferredKind && preferredKind !== prevPreferred
+    if (kindChanged || !selectedSpanId.value || !list.some((r) => r.span.spanId === selectedSpanId.value)) {
+      selectedSpanId.value = pickInitialSpan(list, preferredKind).span.spanId
     }
   },
   { immediate: true },
 )
+
+function selectSpanByIndex(index: number) {
+  const list = rows.value
+  if (list.length === 0) return
+  const clamped = Math.max(0, Math.min(list.length - 1, index))
+  const target = list[clamped]
+  selectedSpanId.value = target.span.spanId
+  liveAnnouncement.value = `已选中 ${kindLabel(target.span.spanKind)} ${target.span.spanName}，耗时 ${target.span.durationMs} ms`
+  const btn = rowButtonRefs.value[clamped]
+  btn?.focus()
+}
+
+function onRowKeydown(event: KeyboardEvent, index: number) {
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    selectSpanByIndex(index + 1)
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    selectSpanByIndex(index - 1)
+  } else if (event.key === 'Home') {
+    event.preventDefault()
+    selectSpanByIndex(0)
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    selectSpanByIndex(rows.value.length - 1)
+  }
+}
 
 const selectedSpan = computed<TraceSpanItem | null>(() => {
   if (!selectedSpanId.value) return null
@@ -175,60 +215,73 @@ async function copyPayload(text: string, label: string) {
 
     <div v-else class="wf-layout" :class="{ 'wf-layout--stacked': compact }">
       <!-- Timeline Tree -->
-      <div class="wf-tree" role="listbox" aria-label="Trace Span 瀑布时间线">
-        <div class="wf-tree-head mono">
-          <span>Span 链路层级</span>
-          <span>耗时时间轴（总计 {{ formatLatency(trace.totalDurationMs) }}）</span>
-        </div>
+      <div class="wf-tree">
+        <div class="wf-tree-scroll" role="listbox" aria-label="Trace Span 瀑布时间线（支持上下方向键切换）">
+          <div class="wf-tree-inner">
+            <div class="wf-tree-head mono">
+              <span>Span 链路层级</span>
+              <span>耗时时间轴（端到端 {{ formatLatency(trace.totalDurationMs) }}）</span>
+            </div>
 
-        <button
-          v-for="row in rows"
-          :key="row.span.spanId"
-          type="button"
-          role="option"
-          class="wf-row"
-          :class="{
-            'is-selected': selectedSpanId === row.span.spanId,
-            'is-error': row.span.status === 'ERROR',
-          }"
-          :aria-selected="selectedSpanId === row.span.spanId"
-          @click="selectedSpanId = row.span.spanId"
-        >
-          <div class="wf-row-name" :style="{ paddingLeft: `${8 + row.depth * 16}px` }">
-            <span class="wf-kind mono">{{ kindLabel(row.span.spanKind) }}</span>
-            <span class="wf-span-title mono" :title="row.span.spanName">
-              {{ row.span.spanName }}
-            </span>
-            <TdIcon
-              v-if="row.span.status === 'ERROR'"
-              name="alert-circle"
-              :size="12"
-              class="wf-err-icon"
-            />
-          </div>
-
-          <div class="wf-row-track">
-            <div class="wf-bar-rail">
-              <div
-                class="wf-bar"
-                :class="{
-                  'wf-bar--error': row.span.status === 'ERROR',
-                  'wf-bar--root': row.span.spanKind === 'CASE_ROOT',
-                  'wf-bar--io': row.span.spanKind === 'LLM_CALL' || row.span.spanKind === 'HTTP_CALL',
-                }"
-                :style="{ left: `${row.offsetPct}%`, width: `${row.widthPct}%` }"
-              >
+            <button
+              v-for="(row, idx) in rows"
+              :key="row.span.spanId"
+              :ref="(el) => { if (el) rowButtonRefs[idx] = el as HTMLButtonElement }"
+              type="button"
+              role="option"
+              class="wf-row"
+              :class="{
+                'is-selected': selectedSpanId === row.span.spanId,
+                'is-error': row.span.status === 'ERROR',
+                'is-preferred': preferredSpanKind && row.span.spanKind === preferredSpanKind,
+              }"
+              :aria-selected="selectedSpanId === row.span.spanId"
+              @click="selectedSpanId = row.span.spanId"
+              @keydown="onRowKeydown($event, idx)"
+            >
+              <div class="wf-row-name" :style="{ paddingLeft: `${8 + row.depth * 16}px` }">
+                <span class="wf-kind mono">{{ kindLabel(row.span.spanKind) }}</span>
+                <span class="wf-span-title mono" :title="row.span.spanName">
+                  {{ row.span.spanName }}
+                </span>
                 <span
-                  v-if="row.ttftPct !== null"
-                  class="wf-ttft-tick"
-                  :style="{ left: `${row.ttftPct}%` }"
-                  :title="`首字延迟 TTFT: ${row.span.ttftMs} ms`"
+                  v-if="preferredSpanKind && row.span.spanKind === preferredSpanKind"
+                  class="wf-focus-badge"
+                >
+                  诊断定位
+                </span>
+                <TdIcon
+                  v-if="row.span.status === 'ERROR'"
+                  name="alert-circle"
+                  :size="12"
+                  class="wf-err-icon"
                 />
               </div>
-            </div>
-            <span class="wf-dur mono">{{ row.span.durationMs }} ms</span>
+
+              <div class="wf-row-track">
+                <div class="wf-bar-rail">
+                  <div
+                    class="wf-bar"
+                    :class="{
+                      'wf-bar--error': row.span.status === 'ERROR',
+                      'wf-bar--root': row.span.spanKind === 'CASE_ROOT',
+                      'wf-bar--io': row.span.spanKind === 'LLM_CALL' || row.span.spanKind === 'HTTP_CALL',
+                    }"
+                    :style="{ left: `${row.offsetPct}%`, width: `${row.widthPct}%` }"
+                  >
+                    <span
+                      v-if="row.ttftPct !== null"
+                      class="wf-ttft-tick"
+                      :style="{ left: `${row.ttftPct}%` }"
+                      :title="`首字延迟 TTFT: ${row.span.ttftMs} ms`"
+                    />
+                  </div>
+                </div>
+                <span class="wf-dur mono">{{ row.span.durationMs }} ms</span>
+              </div>
+            </button>
           </div>
-        </button>
+        </div>
       </div>
 
       <!-- Selected Span Detail Inspector -->
@@ -372,11 +425,20 @@ async function copyPayload(text: string, label: string) {
   border-radius: var(--radius-md);
   background-color: var(--td-bg-surface);
   overflow: hidden;
+  min-width: 0;
+}
+
+.wf-tree-scroll {
+  overflow-x: auto;
+}
+
+.wf-tree-inner {
+  min-width: 440px;
 }
 
 .wf-tree-head {
   display: grid;
-  grid-template-columns: minmax(170px, 1.1fr) minmax(140px, 1fr);
+  grid-template-columns: minmax(190px, 1.15fr) minmax(160px, 1fr);
   gap: 8px;
   padding: 8px 12px;
   font-size: 11.5px;
@@ -388,7 +450,7 @@ async function copyPayload(text: string, label: string) {
 .wf-row {
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(170px, 1.1fr) minmax(140px, 1fr);
+  grid-template-columns: minmax(190px, 1.15fr) minmax(160px, 1fr);
   gap: 8px;
   align-items: center;
   padding: 9px 12px 9px 0;
@@ -399,6 +461,11 @@ async function copyPayload(text: string, label: string) {
   text-align: left;
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease);
+}
+
+.wf-row:focus-visible {
+  outline: 2px solid var(--td-focus);
+  outline-offset: -2px;
 }
 
 .wf-row:last-child {
@@ -416,6 +483,16 @@ async function copyPayload(text: string, label: string) {
 
 .wf-row.is-error.is-selected {
   box-shadow: inset 3px 0 0 var(--td-danger);
+}
+
+.wf-focus-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background-color: var(--td-primary-bg);
+  color: var(--td-primary-fg);
+  flex-shrink: 0;
 }
 
 .wf-row-name {
